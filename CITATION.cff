@@ -1,0 +1,34 @@
+cff-version: 1.2.0
+message: "Thank you for citing our work."
+title: "Z-MoE: Zero-Bubble Mixture-of-Experts"
+type: software
+authors:
+  - family-names: Osama
+    given-names: Muhammad
+repository-code: "https://github.com/neoblizz/z-moe"
+license: MIT
+version: 0.1.0
+date-released: 2026-12-20
+keywords:
+  - mixture of experts
+  - GPU kernel
+  - load balancing
+  - Stream-K
+  - AMD Instinct MI355X
+references:
+  - type: conference-paper
+    title: "Stream-K: Work-Centric Parallel Decomposition for Dense Matrix-Matrix Multiplication on the GPU"
+    authors:
+      - family-names: Osama
+        given-names: Muhammad
+      - family-names: Merrill
+        given-names: Duane
+      - family-names: Cecka
+        given-names: Cris
+      - family-names: Garland
+        given-names: Michael
+      - family-names: Owens
+        given-names: John D.
+    collection-title: "Proceedings of the 28th ACM SIGPLAN Annual Symposium on Principles and Practice of Parallel Programming"
+    year: 2023
+    doi: 10.1145/3572848.3577479
