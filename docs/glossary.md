@@ -10,7 +10,7 @@ The words of the chapters, one or two lines each, alphabetical inside four group
   <sub><b>Figure G.1.</b> Tile, unit, piece, slab and reducer on one plan: one token, its eight experts, six workgroups. Drawn by <a href="anim/words.py"><code>docs/anim/words.py</code></a>.</sub>
 </p>
 
-## The layer and the device
+## Layer and Device
 
 | word | meaning |
 |---|---|
@@ -32,7 +32,7 @@ The words of the chapters, one or two lines each, alphabetical inside four group
 | wavefront | 64 lanes that execute one instruction stream on one SIMD. |
 | workgroup | The unit of launch: 256 threads, which are 4 wavefronts on one compute unit. |
 
-## The kernel's objects
+## Kernel Objects
 
 | word | meaning |
 |---|---|
@@ -54,7 +54,7 @@ The words of the chapters, one or two lines each, alphabetical inside four group
 | unit | 64 neurons of one tile, with gate, up and down. A tile has I / 64 units, 32 at I = 2,048. |
 | work line | The units of all tiles in tile order. Unit u is slice u mod 32 of tile u div 32. |
 
-## The schedule
+## Schedule
 
 | word | meaning |
 |---|---|
@@ -78,7 +78,7 @@ The words of the chapters, one or two lines each, alphabetical inside four group
 | sorter plan | Calls above 256 tokens: a plan kernel sorts the rows by expert and writes the tiles and the cut, then the compute kernel is launched. |
 | tail | The time between the mean and the last end of work, when the device is no longer full. |
 
-## Measuring
+## Measurement
 
 | word | meaning |
 |---|---|
@@ -105,7 +105,7 @@ The words of the chapters, one or two lines each, alphabetical inside four group
 | win, tie, loss | A ratio is a win or a loss when it is further from 1 than max(0.01, 2 \|A/A - 1\|), and a tie otherwise. |
 | workload points | `m64dec`: 64 tokens with real decode routing. `m1024real`: real prefill routing. `m512uni`: uniform routing. `m256bal`: balanced routing, every expert the same number of rows. `showcase`: the data key of 4,096 balanced tokens (the first entry of this group). |
 
-## Read next
+## See Also
 
 - [2. The idea](02-the-idea.md): tile, unit, piece, slab and reducer with their arithmetic.
 - [6. Experiments](06-experiments.md): the words of the last group at work.

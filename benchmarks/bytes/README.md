@@ -1,4 +1,4 @@
-# Bytes between the L2 and memory
+# Byte Counts
 
 The workgroups of a call share one memory stream
 ([docs/04-where-the-time-goes.md](../../docs/04-where-the-time-goes.md)). These scripts count the bytes that pass
@@ -14,7 +14,7 @@ what the call needs by arithmetic.
 | `need.py` | the bytes a call needs and the bytes its loops issue, from the plan that `drv.py` printed | Python | seconds |
 | `table.py` | the four byte tables in Markdown | Python | seconds |
 
-## The steps
+## Steps
 
 A counter set is at most four counters, so one point takes three runs of the same driver: the read requests by
 size (`R`), the write requests with hits and misses (`W`), and what arrives at the L2 (`Q`).
@@ -42,7 +42,7 @@ baseline, and `_r`, `_w`, `_q` the three counter sets. Give the baseline the con
 names as the fastest for the point, in the spelling that starts with `B`. `--held` takes the json of `held.py` and
 adds the time per call; without it the table of bytes against time has no rows.
 
-## What ran in this layout
+## What We Ran
 
 On day 9, on system B, we ran the steps above without `--held`, with rocprofv3 1.1.0: the calibration and one
 counted point, 64-token decode with replayed routing, for the default and for the baseline, each with the read set

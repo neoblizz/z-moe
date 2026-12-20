@@ -1,4 +1,4 @@
-# The numbers behind the figures
+# Results Data
 
 Every figure, table and number in this repository is drawn from a file in this directory. Each file is made from one of
 our records. The table says what a file holds, whether it was measured or computed,
@@ -27,7 +27,7 @@ that draw them in [`docs/anim/`](../docs/anim).
 | `dead_ends.csv` | 22 dead ends, two of them about the measurement itself: the idea, what we expected, the result, the cause, whether we built it, its configuration flag | stated per row | not recorded per row | 2 to 8 | a ratio there is the new time over the old | chapter 7 |
 | `correctness.csv` | the correctness matrix, the rows at the rule's own grid, the test suite, the output hashes, the error against the reference | measured | first, A, B | 2 to 8 | stated per row | chapters 6 and 9 |
 
-## How to read these numbers
+## Conventions
 
 A speed is a ratio of two times from one run, with Z-MoE's time on top: 0.814 means Z-MoE took 0.814 of the baseline's
 time, and a value below 1 means Z-MoE is faster. The baseline is FlyDSL's two-stage MoE kernel `moe_2stage_a16wmix` at
@@ -72,7 +72,7 @@ lists the states.
 A build that stamps its phases, and a traced launch, show the structure of a call. Neither is a timing, and the files
 made from them say so in this table.
 
-## Checking the counts
+## Recomputing the Counts
 
 ```
 $ python3 results/summarize.py
@@ -89,7 +89,7 @@ win, tie and loss follow from the ratio and the margin in 134 of 134 counted row
 The script counts the column `class`. For every counted row it also computes win, tie or loss again from the row's
 ratio and margin, and its last line says in how many rows the two agree.
 
-## Notes on single files
+## File Notes
 
 `table_of_record.csv`. Below 27 tokens the fast variant runs the default build, so its ratio there repeats the default's
 within the A/A. At `showcase` on B the A/A by mean is 0.9893: the second copy of the default read 2,176.9 and 2,176.7 µs

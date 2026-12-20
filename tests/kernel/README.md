@@ -1,4 +1,4 @@
-# The kernel's tests
+# Kernel Tests
 
 These are the tests the kernel was developed with: 45 files, 5,684 tests. They launch the kernel, so they need an
 AMD Instinct MI355X and FlyDSL (docs/05-using-it.md). The tests of the torch layer, which run on any machine, are one
@@ -7,7 +7,7 @@ directory up.
 Most tests compare the kernel's output with the fp64 reference of `zmoe.reference` or with the bits of another build.
 The others check a plan on the device against its host mirror word for word, or read the final ISA of a build.
 
-## Running them
+## Running
 
 ```sh
 python -m pytest tests/kernel                              # every file; controls and two-process tests are skipped
@@ -52,7 +52,7 @@ python -m pytest tests/kernel --two-process -m two_process
 
 pytest registers the two options when `tests/kernel` or a file in it is named on the command line.
 
-## The files
+## Files
 
 | File | What it covers | Tests | Marker |
 |---|---|---|---|
@@ -118,7 +118,7 @@ The other files of the directory:
 | `support/poison.py` | fills fresh GPU tensors with a pattern |
 | `support/session.py` | the lock that keeps one test session per GPU |
 
-## Environment switches
+## Environment Variables
 
 | Variable | Effect |
 |---|---|
@@ -135,7 +135,7 @@ The other files of the directory:
 | `ZMOE_SHARED_OK=1` | do not take the lock of the GPU |
 | `ZMOE_LLVM_BIN=<dir>` | the directory with `llc` and `FileCheck` for `test_compiler_patch.py` |
 
-## The release check
+## Release Check
 
 On day 9 every file of this directory ran on system A, in 12 processes: 5,566 passed, 118 skipped,
 0 failed. This is a check that the published tree works. It is not a new number of record.
@@ -164,7 +164,7 @@ are missing are listed below.
 With `ZMOE_ISA_GUARD=1` the two files that hold those 10 tests ran as well: 72 passed, 2 skipped, 0 failed in 832 s.
 The guard read 44 builds and flagged none.
 
-## Not in this tree
+## Tests Not Included
 
 Eleven tests of the last state are not here.
 

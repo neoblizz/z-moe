@@ -1,4 +1,4 @@
-# A patch for the LLVM spiller defect that two builds of this kernel hit
+# LLVM Spiller Patch
 
 `inline-spiller-partial-sibling-spill.patch` changes one file of LLVM, `lib/CodeGen/InlineSpiller.cpp`, by 81 added and
 5 removed lines, and carries a lit test. It applies to the LLVM that FlyDSL pins: llvm-project `e2ce52c885` with the
@@ -10,7 +10,7 @@ compute kernel, so times and ISA hashes from the two compilers do not compare. Y
 kernel. With either compiler the miscompile detector reads the final ISA of every build before its first launch, and a
 build it flags is not launched (`zmoe/kernel/checks/guard.py`).
 
-## The defect
+## The Defect
 
 A spilled scalar register can come back with lanes that were never stored. The upstream reports are
 llvm/llvm-project#225054 and ROCm/FlyDSL#1344; both were open when this was written.
@@ -33,7 +33,7 @@ Three places in `InlineSpiller.cpp` treat such a sibling as if it held the whole
    even if the source holds only some lanes. `HoistSpillHelper::isSpillCandBB` picks any live sibling as the source of
    a hoisted spill.
 
-## How it showed
+## Symptoms
 
 Two builds of the kernel with optional features switched on faulted on the device. LLVM merges the loads of kernel
 arguments into wide scalar registers, two to eight arguments in one. In the first build the register that held the
@@ -52,7 +52,7 @@ builds (MXFP4 weights at 16, 32, 64 and 128 rows, bf16 weights at 16, 32 and 64)
 the pinned FlyDSL and LLVM. Any build outside those seven, and any build made by another compiler, is unchecked until
 the detector has read it, which is why the guard runs by default.
 
-## The fix
+## The Fix
 
 - A spill behind a definition that leaves live lanes of the original value unheld: the slot is reloaded in front of
   the definition, and the definition updates the reloaded register (its `undef` flag is dropped), so the store writes
@@ -70,7 +70,7 @@ definition: typically 1 to 9 more reloads on 118 to 441 in a compute kernel, and
 argument gaps. The extra register also moves the assignment of the scalar registers, which is why the instructions of
 every compute kernel change. The plan kernels come out byte for byte the same.
 
-## How to apply it
+## Applying the Patch
 
 FlyDSL builds its LLVM from the pin and a list of patches, so the patch goes in as one more member of that list.
 
@@ -89,7 +89,7 @@ export FLYDSL_RUNTIME_CACHE_DIR=<a new directory>
 
 We did not check whether FlyDSL's cache key tells the two compilers apart, hence step 3.
 
-## How to check it
+## Verifying the Patch
 
 The lit test passes with the patched LLVM and fails with the unpatched one:
 
@@ -110,7 +110,7 @@ python -m zmoe.kernel.checks.lanecheck repro.mir
 compilers that had only a part of this patch the detector confirmed nothing, and the lane check found 7 and 16 uses of
 a lost lane.
 
-## What we tested, and what we did not
+## Testing
 
 We tested the patched compiler on the first system, with the kernel as it was on day 4. The test suite of that day
 passed (4,136 passed, 94 skipped, 0 failed), and every compute kernel was read by the detector before its first launch:
@@ -122,7 +122,7 @@ We did not run LLVM's own lit suite against the patch. The change to `isSpillCan
 not submit the patch upstream; the issue links other proposed fixes, among them stores masked by lane, which is a
 different design from ours. Read it as a fix that was tested on this kernel.
 
-## License of this folder
+## License
 
 The patch changes LLVM's `InlineSpiller.cpp` and carries lines of it as context, and the function of the lit test is
 the reproducer of llvm/llvm-project#225054 as it was reduced for llvm/llvm-project pull request 238213. Both files

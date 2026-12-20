@@ -1,12 +1,12 @@
 [Z-MoE](../README.md) / [Chapters](README.md) / 5. Using it
 
-# 5. From a torch module to one launch
+# 5. Using Z-MoE from PyTorch
 
 The layer is one torch module, and calling it takes three lines. Its first call compiles a build and reads the build's instructions before anything is launched; a call of up to 256 tokens is then one launch, a larger one two. The code is [zmoe/nn.py](../zmoe/nn.py) and [zmoe/backend.py](../zmoe/backend.py), and the four [examples/](../examples/) run what this chapter shows.
 
-What this chapter quotes from the device was printed or counted on system B on day 9, the first day of the release check, when we ran the scripts and tests from the published tree. Systems A and B and held timing are defined in [chapter 1](01-the-problem.md#how-to-read-the-numbers) and the [glossary](glossary.md#measuring).
+What this chapter quotes from the device was printed or counted on system B on day 9, the first day of the release check, when we ran the scripts and tests from the published tree. Systems A and B and held timing are defined in [chapter 1](01-the-problem.md#terms-and-conventions) and the [glossary](glossary.md#measurement).
 
-## What you need, and what the package found
+## Requirements
 
 | use | what must be installed | what runs |
 |---|---|---|
@@ -28,7 +28,7 @@ On system B it printed `(True, '')`. With the GPU hidden, and then with the FlyD
 (False, "FlyDSL's `kernels` package is not importable: put the root of a FlyDSL source checkout on PYTHONPATH")
 ```
 
-## Install it and call it once
+## Installation and First Call
 
 ```sh
 pip install -e .
@@ -62,19 +62,19 @@ print(layer.backend, tuple(y.shape), y.dtype)
 
 `backend="auto"`, the default, runs the kernel where `kernel_available()` allows it and the fp64 reference elsewhere, with one warning that names the reason. `"kernel"` raises that reason, and `"reference"` never imports FlyDSL.
 
-## What happens at a call
+## What a Call Does
 
 1. The layer checks its arguments: a wrong shape raises `ValueError` with the constraint in words, and an input that requires grad raises.
-2. The op picks the tile height from the token count ([the rule of chapter 2](02-the-idea.md#tiles-units-and-one-line-of-work)).
+2. The op picks the tile height from the token count ([the rule of chapter 2](02-the-idea.md#tiles-and-units)).
 3. The first call at a height compiles that build, and the guard ([zmoe/kernel/checks/guard.py](../zmoe/kernel/checks/guard.py)) reads its final instructions before anything is launched. A build it flags is never launched.
-4. A call of up to 256 tokens is one launch, in which the compute kernel plans by itself (at most 256 experts, 8 per token). A larger call is a plan launch and the compute launch ([chapter 2](02-the-idea.md#how-a-call-learns-its-tiles)).
+4. A call of up to 256 tokens is one launch, in which the compute kernel plans by itself (at most 256 experts, 8 per token). A larger call is a plan launch and the compute launch ([chapter 2](02-the-idea.md#building-the-tiles)).
 5. The op reads the status of the launch. After a flag-wait deadline of 2 s it launches the call again or raises; y is never returned partly written.
 
 A first call waits for the guard. On system B it took 6.5 s with bf16 and 11.6 s with MXFP4 weights for a small layer (H 256, I 256), and 53 to 62 s at 4,096 tokens of DeepSeek-V3's shape. With `fast=True` the large call waited 135 s, because the guard then reads two builds. With the guard switched off by `ZMOE_SKIP_CHECKS=1` the first three read 1.2 s, 1.6 s and 4.7 s. All 15 builds of DeepSeek-V3's shape (default, fast, fast with channel exponents) read clean. Without the guard a miscompiled build can fault or return wrong numbers on a GPU that others use: read [compiler_patches/README.md](../compiler_patches/README.md) first.
 
 The op updates its work buffers in place, so under `torch.inference_mode()` the layer switches that mode off inside the call, and the kernel's y is an ordinary tensor. Two layers in one process take turns on the GPU.
 
-## Weights: bf16 is copied once, packed MXFP4 is read in place
+## Weights
 
 The kernel keeps its own copy of bf16 weights in load order, so they are in memory twice (DeepSeek-V3's shape: 2 x 22.5 GB) until you call `layer.release_weights()` after the first call. Packed MXFP4 weights, the four uint8 tensors of FlyDSL's `moe_2stage_a16wmix`, are read in place:
 
@@ -87,7 +87,7 @@ gate_q, up_q, down_q = zmoe.unpack_mxfp4(w1, s1, w2, s2, **sizes)  # the values 
 
 `pack_mxfp4` is byte-equal to FlyDSL's own packing helpers (a toy shape and one expert of DeepSeek-V3's shape). Keep packed weights packed: packing the unpacked values again gives other bytes, because a block whose largest magnitude landed on 6 takes the next scale the second time.
 
-## The arguments of a call
+## Call Arguments
 
 ```python
 mask = torch.ones(E, dtype=torch.int32, device=dev)
@@ -98,7 +98,7 @@ y7 = layer(x, topk_ids, topk_weights, grid=7)
 y_shard = layer(x, topk_ids, topk_weights, expert_mask=mask, out=out)
 ```
 
-`grid` is the number of workgroups to launch, and `None` is the kernel's own grid. Any grid gives a correct y, possibly with other last bits ([examples/03_grid_size.py](../examples/03_grid_size.py) runs eight). Figure 5.1 is the picture of [chapter 2](02-the-idea.md#the-grid-size-is-a-number-you-pass) again: the same formula cuts the same line of work for any value you pass.
+`grid` is the number of workgroups to launch, and `None` is the kernel's own grid. Any grid gives a correct y, possibly with other last bits ([examples/03_grid_size.py](../examples/03_grid_size.py) runs eight). Figure 5.1 is the picture of [chapter 2](02-the-idea.md#grid-size) again: the same formula cuts the same line of work for any value you pass.
 
 <p align="center">
   <img src="fig/grid.gif" width="720" alt="The same line of 256 units is cut for 6, 8, 12 and 256 workgroups by one formula; at 8 the cuts fall on the tile boundaries and there is no seam.">
@@ -108,15 +108,15 @@ y_shard = layer(x, topk_ids, topk_weights, expert_mask=mask, out=out)
 
 A grid above the kernel's own costs time: 512 workgroups took 1.02 to 1.22 of the time at the kernel's own grid over eight workload points (held timing, system B). `expert_mask` drops the routes of every expert it marks 0, which is an expert-parallel shard, and `out` receives y.
 
-## The fast variant changes the last bits
+## The Fast Variant
 
 ```python
 fast = zmoe.MoEFFN.from_weights(gate, up, down, top_k=K, weight_format="mxfp4", fast=True)
 ```
 
-With MXFP4 weights `fast=True` selects builds whose partial outputs take 16 bits in place of 32, so the last bits of y differ from the default's. It keeps the default's tolerance where the output channels of a layer are of one scale, as in layers 3 to 59 of our sample of the public DeepSeek-V3 checkpoint. On a layer like that checkpoint's last the op adds channel exponents by itself, and we do not claim the tolerance there. [Chapter 3](03-the-kernel.md#the-fast-variant-half-size-partial-outputs-and-two-cut-levers) has what the flag switches on, and [chapter 6](06-experiments.md#the-fast-variants-tolerance-probed-with-one-scaled-channel) the probe that shows where it leaves the tolerance.
+With MXFP4 weights `fast=True` selects builds whose partial outputs take 16 bits in place of 32, so the last bits of y differ from the default's. It keeps the default's tolerance where the output channels of a layer are of one scale, as in layers 3 to 59 of our sample of the public DeepSeek-V3 checkpoint. On a layer like that checkpoint's last the op adds channel exponents by itself, and we do not claim the tolerance there. [Chapter 3](03-the-kernel.md#the-fast-variant) has what the flag switches on, and [chapter 6](06-experiments.md#tolerance-of-the-fast-variant) the probe that shows where it leaves the tolerance.
 
-## When a call is checked, and two processes on one GPU
+## Status Checks and Shared GPUs
 
 ```python
 lazy = zmoe.MoEFFN.from_weights(gate, up, down, top_k=K, check="next")
@@ -126,9 +126,9 @@ lazy.finish()  # waits for the launch and checks it
 
 `check=True`, the default, synchronizes and checks every call, `"next"` checks a call at the start of the next one, and `False` leaves every check to `finish()`, which launches a failed call again where it can and raises otherwise.
 
-Two processes on one GPU pass `share_n=2`. With the default, two launches that meet wait for each other until the 2 s deadline and are launched again ([the limits in chapter 6](06-experiments.md#limits-you-should-know-before-serving-with-it)).
+Two processes on one GPU pass `share_n=2`. With the default, two launches that meet wait for each other until the 2 s deadline and are launched again ([the limits in chapter 6](06-experiments.md#limitations)).
 
-## Checking an output yourself
+## Checking an Output
 
 ```python
 from zmoe.reference import explain_ties
@@ -143,9 +143,9 @@ if result["n_bad"]:
 
 On the reference this prints `0 False`. On the kernel `tolerance` can count a few elements outside: the kernel rounds the intermediate h to bf16 from fp32 sums and the reference from fp64, so a neuron on a rounding tie can go to the other value. `explain_ties` tests for that. With 4,096 tokens and balanced routing at DeepSeek-V3's shape (synthetic: every expert gets exactly 128 rows; MXFP4 weights, seed 0) 7 of 29,360,128 elements were outside, all from 2 neurons within 0.00003 bf16 steps of their tie.
 
-## Without the device
+## Running without the Device
 
-`zmoe.sketch` computes the sum the way the kernel schedules it. The call above on five workgroups has 3 seams, 10 slabs ([glossary](glossary.md#the-kernels-objects)) and no element outside the tolerance:
+`zmoe.sketch` computes the sum the way the kernel schedules it. The call above on five workgroups has 3 seams, 10 slabs ([glossary](glossary.md#kernel-objects)) and no element outside the tolerance:
 
 ```python
 from zmoe.sketch import moe_ffn_sketch
@@ -181,11 +181,11 @@ rank  launch id  units       pieces: tile [first unit, end unit) -> slab
 6 reducers (launch ids 0 to 5): 38 38 37 37 37 37 of the 224 lines of y
 ```
 
-## If you change the kernel
+## Modifying the Kernel
 
 Run `python benchmarks/check_build.py` first ([benchmarks/README.md](../benchmarks/README.md)): it compiles the default builds without a launch, and the miscompile detector and the static check of local memory read every listing. The torch layer installs the guard; code that calls the kernel's op directly calls `zmoe.kernel.checks.guard.install()` itself. A module that defines a FlyDSL kernel imports FlyDSL at module level. FlyDSL resolves a kernel's argument types in the globals of its module: a kernel of ours whose imports sat inside a function compiled with untyped arguments and faulted at its first launch on day 9. Never launch a build that the checks flag on a GPU that others share. The kernel's own tests are in [tests/kernel/](../tests/kernel/).
 
-## Read next
+## See Also
 
 - [6. Experiments](06-experiments.md): where the layer wins and loses, and its limits.
 - [3. The kernel](03-the-kernel.md): what the launch does.

@@ -1,12 +1,12 @@
 [Z-MoE](../README.md) / [Chapters](README.md) / 6. Experiments
 
-# 6. Against the baseline at its best: the table, and how it was measured
+# 6. Experiments
 
 Against the baseline at its best configuration the default build wins 15 of the 23 standard points that are counted on system A, ties 1 and loses 7 (14, 2 and 6 of 22 on B), and the losses are calls of 16 to 1,024 tokens. The loop that times a point is `held` in [benchmarks/held.py](../benchmarks/held.py), and every row is in [results/table_of_record.csv](../results/table_of_record.csv).
 
-[Chapter 1](01-the-problem.md#how-to-read-the-numbers) and the [glossary](glossary.md#measuring) define systems A and B, the first system, and what a traced launch or a stamped build can show; this chapter has the method in full. Days 9 and 10 are the release check, when we ran the scripts and tests from the published tree; the benchmark scripts that changed after day 9 ran again on day 10.
+[Chapter 1](01-the-problem.md#terms-and-conventions) and the [glossary](glossary.md#measurement) define systems A and B, the first system, and what a traced launch or a stamped build can show; this chapter has the method in full. Days 9 and 10 are the release check, when we ran the scripts and tests from the published tree; the benchmark scripts that changed after day 9 ran again on day 10.
 
-## The device, the software and the inputs
+## Setup
 
 | condition | value |
 |---|---|
@@ -22,13 +22,13 @@ Against the baseline at its best configuration the default build wins 15 of the 
 
 "Real" routing is a replay of the expert ids that Qwen3-30B-A3B (128 experts, 8 per token) chose while it read long coding sessions: consecutive tokens of user text and tool results for a prefill point, tokens at assistant positions for a decode point. The recorded file holds 1,070 assistant positions from six of its ten sessions, and every decode point draws from that pool ([benchmarks/routing/README.md](../benchmarks/routing/README.md)). Each source expert stands for two of the 256 experts here, picked at random per routed token, so the skew is a real model's and the routing is not DeepSeek-V3's own.
 
-## What a hold times
+## Timing Method
 
 We time a kernel by calling it back to back for 6 s and keeping the last 60 %: read the clock, call the layer, synchronize, read the clock. That is a hold. The call is the whole call a user issues: for Z-MoE one launch up to 256 tokens and two above, for the baseline its sorter and its two kernels. One run holds the default build, the fast variant, a second copy of the default and the baseline at its best configuration, one after the other on one GPU, in two rounds with the order rotated; each hold rotates 8 routing draws on two sets of weights. A ratio is Z-MoE's mean call over the baseline's, formed in each round and averaged, so below 1 is faster. The second copy of the default says what the run can resolve: a ratio is a win or a loss only when it is further from 1 than `max(0.01, 2 * |A/A - 1|)`, and a tie otherwise. A queued hold issues 58 calls unchecked, then checks and synchronizes once, as a serving engine does, and divides the time by 58.
 
 On system B a mean resolves about 0.3 %, and a level against the baseline moves about 2 % with the routing draws.
 
-## Every standard point, on two systems
+## Results
 
 The tables below have one row per workload point, and Figure 6.1 shows how a row becomes a dot.
 
@@ -102,7 +102,7 @@ In five holds of the runs of record the mean time was an artifact of the hold an
   <sub><b>Figure 6.2.</b> Every standard point as Z-MoE's time over the baseline's. The losses sit at 16- and 64-token decode, at uniform routing of 16, 256 and 512 tokens and at balanced routing of 256 and 1,024 tokens. A ratio that is not counted has no mark, and the letters n.c. stand at the right end of its line. Drawn by <a href="anim/results.py"><code>docs/anim/results.py</code></a>.</sub>
 </p>
 
-## The rules held timing grew, each with its incident
+## Notes on the Timing Method
 
 The method above is the sum of seven rules, and each has its incident. The first five incidents happened on the first system:
 
@@ -127,7 +127,7 @@ It is a descent and not a full search: 8, 32 and 128 tokens were interpolated, a
 
 Two methods gave two answers once. On day 5, on one build within one hour, held timing counted 11 wins, 1 tie and 10 losses on 22 points (system A; 13, 1 and 11 on all 25), and our earlier method, one ratio per rotated draw, 4, 3 and 15 on the same 22. They differ at seven points, and we did not examine why.
 
-## The best point and the worst, side by side
+## Best and Worst Cases
 
 For the default build the largest loss is 64-token decode with real routing, and the largest win is 4,096 balanced tokens on A; on B, 2,048 uniform tokens read 0.813, ahead of its 0.821. Both points get the same rows:
 
@@ -143,31 +143,31 @@ For the default build the largest loss is 64-token decode with real routing, and
 | counted bytes per call, default / baseline, MB (B only) | | 10,581 / 7,290 | | 3,523 / 3,436 |
 | flag wait, % of compute-unit time (timestamps, B only) | | 0.00 | | 9.23 |
 
-At 4,096 balanced tokens every expert gets exactly 128 rows, so the plan is 256 equal [tiles](glossary.md#the-kernels-objects) of 128 rows on 256 workgroups, one per compute unit. A stamped build gives the structure of the call on system B: the span is 2,171.5 µs, of which a compute unit is busy 1,923.2 µs (median), with 88.4 % of compute-unit time in work and 9.13 % in the reduction. The ratio was 0.937 for the first complete kernel on day 4 (first system, so not comparable), 0.821 on day 5 (A) and 0.814 | 0.826 on day 6.
+At 4,096 balanced tokens every expert gets exactly 128 rows, so the plan is 256 equal [tiles](glossary.md#kernel-objects) of 128 rows on 256 workgroups, one per compute unit. A stamped build gives the structure of the call on system B: the span is 2,171.5 µs, of which a compute unit is busy 1,923.2 µs (median), with 88.4 % of compute-unit time in work and 9.13 % in the reduction. The ratio was 0.937 for the first complete kernel on day 4 (first system, so not comparable), 0.821 on day 5 (A) and 0.814 | 0.826 on day 6.
 
-At 64 tokens, real routing makes about 145 tiles, and the grid rule does not align a call of 129 to 153: too many for two workgroups per tile, too few to keep 256 busy with one each. A call of 146 tiles ([results/plans_decode.json](../results/plans_decode.json)) is cut into shares of 18 or 19 [units](glossary.md#the-kernels-objects), 1.54 [pieces](glossary.md#the-kernels-objects) per workgroup, and the workgroups end one after the other. They spend 9.23 % of compute-unit time waiting for flags, where the workgroups of 4,096 balanced tokens spend 0.00 %, and the bytes are the baseline's within 2.5 %. The fast variant recovers about half of the gap and changes the output bits; we found no cure that keeps them.
+At 64 tokens, real routing makes about 145 tiles, and the grid rule does not align a call of 129 to 153: too many for two workgroups per tile, too few to keep 256 busy with one each. A call of 146 tiles ([results/plans_decode.json](../results/plans_decode.json)) is cut into shares of 18 or 19 [units](glossary.md#kernel-objects), 1.54 [pieces](glossary.md#kernel-objects) per workgroup, and the workgroups end one after the other. They spend 9.23 % of compute-unit time waiting for flags, where the workgroups of 4,096 balanced tokens spend 0.00 %, and the bytes are the baseline's within 2.5 %. The fast variant recovers about half of the gap and changes the output bits; we found no cure that keeps them.
 
-## Where else it loses, and why the baseline wins there
+## Other Losses
 
 The fast variant does not turn the other losses around. With it 16-token decode stays at 1.05 of the baseline's time; uniform routing at 16, 256 and 512 tokens at 1.01, 1.04 and 1.05 to 1.07; balanced routing at 256 tokens at 1.03 and at 1,024 tokens at 1.02 (A; on B the ratio is not counted).
 
-Our reading is that the baseline wins these points by how it cuts. Its workgroups cut outputs (the intermediate by neuron block in the first kernel, the output by column block in the second) and combine the top-k with atomic adds, so a finer grid moves no extra data. At 64 tokens it launches 9,216 and 8,064 workgroups where Z-MoE launches 256. Those short workgroups keep every XCD streaming to the end of the call, and repeated weights come from an XCD's cache: without it the baseline takes 1.14, 1.25 and 1.32 of its time at 1,024, 2,048 and 4,096 real tokens (day 3, first system). A Z-MoE unit carries all three products, so a unit boundary cuts the reduction dimension of the down projection, and every extra piece of a tile is one more full-width [slab](glossary.md#the-kernels-objects) to store and to sum. [Chapter 4](04-where-the-time-goes.md) counts both effects: the tail of the cut at decode, and 7 to 10 % more bytes at mid-size prefill before the even layout.
+Our reading is that the baseline wins these points by how it cuts. Its workgroups cut outputs (the intermediate by neuron block in the first kernel, the output by column block in the second) and combine the top-k with atomic adds, so a finer grid moves no extra data. At 64 tokens it launches 9,216 and 8,064 workgroups where Z-MoE launches 256. Those short workgroups keep every XCD streaming to the end of the call, and repeated weights come from an XCD's cache: without it the baseline takes 1.14, 1.25 and 1.32 of its time at 1,024, 2,048 and 4,096 real tokens (day 3, first system). A Z-MoE unit carries all three products, so a unit boundary cuts the reduction dimension of the down projection, and every extra piece of a tile is one more full-width [slab](glossary.md#kernel-objects) to store and to sum. [Chapter 4](04-where-the-time-goes.md) counts both effects: the tail of the cut at decode, and 7 to 10 % more bytes at mid-size prefill before the even layout.
 
-## Limits you should know before serving with it
+## Limitations
 
 The numbers of this chapter are for one layer on a GPU that runs nothing else. Five limits follow from how the kernel is built and from what we did not run.
 
 - The default build assumes that no other waiting kernel shares the GPU. Kernels that do not wait (attention, GEMMs, the baseline) only make a launch slower. A second Z-MoE launch can hold compute units with waiting reducers and starve the workers of the first: a flag wait then meets its deadline of 2.0 s, and the host relaunches the call or raises an error. It never returns a partly written y. Two processes that run this layer on one GPU pass `share_n=2` to the module ([zmoe/nn.py](../zmoe/nn.py)), which has no deadline by construction for two launches that both use it: 0 in 39,677 launches of two processes.
-- Every timing is one layer called back to back with synthetic weights, and no end-to-end model run exists. Real weights with real inputs were not run: the only real ones we read are 72 of the 14,848 experts of the public DeepSeek-V3 checkpoint, sampled to test the fast variant's number format. On a layer like that checkpoint's last the fast variant does not claim the default's tolerance ([the probe below](#the-fast-variants-tolerance-probed-with-one-scaled-channel)).
-- The recorded routing is another model's, mapped onto the 256 experts of this layer ([above](#the-device-the-software-and-the-inputs)).
-- What the design assumes about the device is listed in [chapter 3](03-the-kernel.md#what-the-design-assumes-about-the-device). If the order in which launch ids start or the visibility of a flag store were not as assumed, a user would see the first limit's case: a flag wait meets its deadline and the call is relaunched or raises, with no partly written y. The two assumptions about local memory are covered in the source, by the waits and barriers they require and by a static check on a build's final instructions ([zmoe/kernel/checks/](../zmoe/kernel/checks/)). Before they were, a launch next to another process could return a wrong y with status 0; the counts since the fixes are under [correctness](#correctness-350-rows-0-fail-the-same-bits-on-both-systems).
+- Every timing is one layer called back to back with synthetic weights, and no end-to-end model run exists. Real weights with real inputs were not run: the only real ones we read are 72 of the 14,848 experts of the public DeepSeek-V3 checkpoint, sampled to test the fast variant's number format. On a layer like that checkpoint's last the fast variant does not claim the default's tolerance ([the probe below](#tolerance-of-the-fast-variant)).
+- The recorded routing is another model's, mapped onto the 256 experts of this layer ([above](#setup)).
+- What the design assumes about the device is listed in [chapter 3](03-the-kernel.md#assumptions-about-the-device). If the order in which launch ids start or the visibility of a flag store were not as assumed, a user would see the first limit's case: a flag wait meets its deadline and the call is relaunched or raises, with no partly written y. The two assumptions about local memory are covered in the source, by the waits and barriers they require and by a static check on a build's final instructions ([zmoe/kernel/checks/](../zmoe/kernel/checks/)). Before they were, a launch next to another process could return a wrong y with status 0; the counts since the fixes are under [correctness](#correctness).
 - Other shapes were not run at the last state. On days 2 and 3 a tensor-parallel shard and an expert-parallel split won at none of their points with real routing, and two other model shapes read 0.949 to 1.105 of the time of a baseline not yet at its best configuration (first system); none was run again.
 
-## What the thread traces show, and what they do not
+## Thread Traces
 
 We traced Z-MoE and both kernels of the baseline at 4,096 balanced tokens on system B within the same minutes, and a second parser reproduced every figure below (the recipe is in [benchmarks/trace/](../benchmarks/trace/)).
 
-There is no idle gap: 0 holes on the 256 compute units, and on a traced compute unit the four wavefronts are out of the decoder's EXEC and STALL states together for at most 2.05 µs. The traces also show the STALL color over 48 % of the work phase, 44 % with the fast variant. On day 4 we had read that color as saturation ([chapter 3](03-the-kernel.md#everything-else-rides-in-the-shadow-of-a-matrix-instruction) has what counting showed instead), and after day 5 we read it as lost time. Most of it is not lost time, as three calibration kernels captured with the same recipe show ([results/trace_calibration.csv](../results/trace_calibration.csv)):
+There is no idle gap: 0 holes on the 256 compute units, and on a traced compute unit the four wavefronts are out of the decoder's EXEC and STALL states together for at most 2.05 µs. The traces also show the STALL color over 48 % of the work phase, 44 % with the fast variant. On day 4 we had read that color as saturation ([chapter 3](03-the-kernel.md#instruction-scheduling) has what counting showed instead), and after day 5 we read it as lost time. Most of it is not lost time, as three calibration kernels captured with the same recipe show ([results/trace_calibration.csv](../results/trace_calibration.csv)):
 
 | kernel | matrix unit busy | drawn as EXEC / STALL |
 |---|---|---|
@@ -188,7 +188,7 @@ A wavefront that keeps its matrix unit saturated is drawn as STALL whenever it h
 
 Lost time is the idle share of the matrix units: 17 % of the work phase's ticks for Z-MoE, 5 points inside the sweeps and 12 between passes, most of them in the stores to the slab (fast: 15 %). Over the whole call a Z-MoE matrix unit is busy 75 % of the time, one of the baseline 56 % in its first kernel and 54 % in its second (wall clock, mean of 32 traced compute units; [results/matrix_units_summary.csv](../results/matrix_units_summary.csv)). Our goal was a trace with no idle gaps and no stalls outside the reduction. The first half is met; the second is not, whether a stall means the color or an idle matrix unit.
 
-## Balance: met at 4,096 balanced tokens, not on real routing
+## Load Balance
 
 Balance here is the busy time per compute unit, from a stamped build (system B, the kernel of day 6, the kernel's own grid; [results/balance.csv](../results/balance.csv)):
 
@@ -201,7 +201,7 @@ Balance here is the busy time per compute unit, from a stamped build (system B, 
 
 Our goal was busy time equal within a few percent. At 4,096 balanced tokens it is met in the record, at a max / mean of 1.018 and a spread of 3.18 %; the release check on another MI355X of system B read 1.043 and 7.80 % ([benchmarks/README.md](../benchmarks/README.md)). On real prefill it is not met, at 1.21 to 1.22. The even layout of chapter 4 came after this measurement and shortens the heaviest tiles of 513- to 1,024-token calls; we did not measure max / mean again.
 
-## Correctness: 350 rows, 0 fail, the same bits on both systems
+## Correctness
 
 An element of y passes when `|y - bf16(ref)| <= 2 ulp_bf16(ref) + 1e-3 rms(ref)`, against an fp64 PyTorch reference in which h is rounded to bf16. The reference rounds h because the kernel stores h as bf16 between its two phases by design, so the reference computes the same function.
 
@@ -216,11 +216,11 @@ A row of the correctness matrix gets one of three verdicts. PASS: no element is 
 
 The rows are in [results/correctness.csv](../results/correctness.csv). Z-MoE returns the same bits from run to run; the baseline's atomic adds do not. On day 2, on the first system, Z-MoE's relative rms error against that reference was 1.65 to 1.67e-3 with 0 to 38 elements outside the tolerance. The baseline's was 3.8 to 4.1e-3 with 4.1 to 6.2 % of its elements outside, and 2.35e-3 with 1.4 to 2.6 % outside with its own epilogue that reduces without atomics, for 0 to 3 % more time. The tolerance is this repository's, with a reference that rounds h as Z-MoE does; it is not an acceptance criterion of FlyDSL.
 
-Next to a second process, the case of the first limit above, a wrong output is what we looked for. After the fixes of day 4 we counted 0 wrong outputs in 350,000 MXFP4 and 218,000 bf16 launches next to the baseline. The control of that test, a build with one barrier left out, went from 5.3 wrong launches per 40,000 to 0.08 during day 6, so the test no longer shows that it would catch the race ([chapter 8](08-what-eight-days-taught-us.md) has what replaced it).
+Next to a second process, the case of the first limit above, a wrong output is what we looked for. After the fixes of day 4 we counted 0 wrong outputs in 350,000 MXFP4 and 218,000 bf16 launches next to the baseline. The control of that test, a build with one barrier left out, went from 5.3 wrong launches per 40,000 to 0.08 during day 6, so the test no longer shows that it would catch the race ([chapter 8](08-lessons-learned.md) has what replaced it).
 
-### The fast variant's tolerance, probed with one scaled channel
+### Tolerance of the Fast Variant
 
-The fast variant is held to the same tolerance, `tolerance` in [zmoe/reference.py](../zmoe/reference.py), and this is what we measured. A slot is one 16-byte store of its partial outputs: 8 values that share one exponent, four adjacent output channels in each of two adjacent 16-column blocks ([chapter 3](03-the-kernel.md#the-fast-variant-half-size-partial-outputs-and-two-cut-levers)). Rows two to five are one probe without exponents: one of the 7,168 output channels is scaled by a power of two in every expert, and both builds run the same three calls. The calls are 64 tokens of real decode, 1,024 of real prefill and 2,048 uniform, in that order, on system A (the 64 times row: system B).
+The fast variant is held to the same tolerance, `tolerance` in [zmoe/reference.py](../zmoe/reference.py), and this is what we measured. A slot is one 16-byte store of its partial outputs: 8 values that share one exponent, four adjacent output channels in each of two adjacent 16-column blocks ([chapter 3](03-the-kernel.md#the-fast-variant)). Rows two to five are one probe without exponents: one of the 7,168 output channels is scaled by a power of two in every expert, and both builds run the same three calls. The calls are 64 tokens of real decode, 1,024 of real prefill and 2,048 uniform, in that order, on system A (the 64 times row: system B).
 
 | weights | result |
 |---|---|
@@ -236,7 +236,7 @@ We built the probe's weights; no layer has one output channel scaled by a power 
 
 We found the need for exponents late. q15 was as accurate as fp32 partial outputs on the weights of the correctness matrix, whose output channels are of one scale; the probe above came on day 7. Then we sampled 72 of the 14,848 experts of the public DeepSeek-V3 checkpoint ([results/real_weights.csv](../results/real_weights.csv)). Inside a slot the norms of a down projection stay within a factor of 4.45 in the layers sampled from 3 to 59. In the last layer 2 of the 12 sampled experts have slots at 16 or more, 5 and 4 of them, the widest at 22.0 and 29.0. The default build fails the rule too: once in the 873 calls of the last of these checks, by one element in a channel 128 times the others. The fast variant does not claim the default's tolerance on a layer like DeepSeek-V3's last. Real weights with real inputs were not run.
 
-## Read next
+## See Also
 
 - [4. Where the time goes](04-where-the-time-goes.md): why the losing points lose, in counted bytes and in the tail of the cut.
 - [7. What did not work](07-what-did-not-work.md): what we tried on the points that still lose.

@@ -24,7 +24,7 @@ tokens of decode (1.05 and 1.10 of the baseline's time) and at five points of un
 16 and 1,024 tokens (1.01 to 1.07; one of the five is not counted on system B).
 
 This repository holds the kernel as it was measured and the record of the eight days that produced it; the
-[repository map](#repository-map) lists the parts. A bubble is a clock tick in which a matrix unit has nothing to
+[repository map](#repository-layout) lists the parts. A bubble is a clock tick in which a matrix unit has nothing to
 do. Zero is the goal in the name; the kernel is not there, and [chapter 6](docs/06-experiments.md) says how far it
 is.
 
@@ -34,7 +34,7 @@ is.
   <sub><b>Figure 1.</b> Six tiles of unequal cost on four workgroups: handed out whole in turn, the last workgroup ends at 75 cost blocks; as one line cut into equal shares, at 54. The planner's cost blocks, not a timing, and not the baseline: its tiles are small and its compute units stay occupied (<a href="docs/01-the-problem.md">chapter 1</a>). Drawn by <a href="docs/anim/schedule.py"><code>docs/anim/schedule.py</code></a> from the planner in this repository.</sub>
 </p>
 
-## Quick start
+## Quick Start
 
 You do not need the GPU for a first look. The reference, the planner and the algorithm in plain torch run wherever
 torch runs.
@@ -60,7 +60,7 @@ follow the chapters:
 | [`03_grid_size.py`](examples/03_grid_size.py) | one call at seven grid sizes: a correct y every time, and what each seam costs in partial outputs |
 | [`04_read_a_plan.py`](examples/04_read_a_plan.py) | the plan of Figure 1 as text: which units of which tiles each workgroup owns |
 
-## Use it from torch
+## Using Z-MoE from PyTorch
 
 ```python
 import zmoe
@@ -75,7 +75,7 @@ inference; weights are bf16 or packed MXFP4. `MoEFFN(..., fast=True)` selects a 
 partial outputs, whose last bits differ from the default's. [Chapter 5](docs/05-using-it.md) has the installation,
 the arguments and the limits.
 
-## How it works
+## How It Works
 
 1. The layer is one sum. Every neuron of an expert is a complete chain of gate, up, activation and down. Chains
    never read each other, and only the addition into the output joins them. ([2. The idea](docs/02-the-idea.md))
@@ -101,7 +101,7 @@ schedule, slowly, for any grid size.
 ## Results
 
 A ratio is Z-MoE's time over the time of FlyDSL's `moe_2stage_a16wmix` at its best configuration, both
-[held](docs/01-the-problem.md#how-to-read-the-numbers) in the same run; below 1 is faster. Cells read system A |
+[held](docs/01-the-problem.md#terms-and-conventions) in the same run; below 1 is faster. Cells read system A |
 system B. The layer has DeepSeek-V3's shape (256 experts, 8 per token, H 7,168, I 2,048) with MXFP4 weights.
 Recorded routing is a replay of the expert ids that another model, Qwen3-30B-A3B, chose on long coding sessions;
 the data and the chapters call it real routing.
@@ -127,7 +127,7 @@ the method, [`results/`](results/) has the data, and `python results/summarize.p
   <sub><b>Figure 3.</b> Every standard point, wins and losses, on both systems. Drawn by <a href="docs/anim/results.py"><code>docs/anim/results.py</code></a> from <a href="results/table_of_record.csv"><code>results/table_of_record.csv</code></a>.</sub>
 </p>
 
-## Where it does not win
+## Limitations
 
 Z-MoE loses in two ways. At 16 and 64 tokens of decode the two kernels move the same bytes within 2.5 %, and Z-MoE
 loses in the tail of the call: its workgroups end one after the other while the baseline's many short workgroups
@@ -140,9 +140,9 @@ takes 1.02 to 1.03 of its time with the default build; we have no account of tha
 What we did not run: real weights with real inputs, and a whole model. The numbers are for one layer called back to
 back with synthetic weights, the recorded routing is another model's (Qwen3-30B-A3B) mapped onto 256 experts, the
 kernel is for one device, and its default build assumes that no other waiting kernel shares the GPU.
-[Chapter 6](docs/06-experiments.md#limits-you-should-know-before-serving-with-it) lists the limits.
+[Chapter 6](docs/06-experiments.md#limitations) lists the limits.
 
-## What we tried that did not work
+## What Did Not Work
 
 [Chapter 7](docs/07-what-did-not-work.md) tells sixteen ideas, each with the bound that made it look right and the
 measurement that stopped it. Five of them:
@@ -159,7 +159,7 @@ measurement that stopped it. Five of them:
   nothing while the tiles with four real row blocks end last. Splitting those tiles would return 8.7 % if a pass cost
   the same at any load; a replay of stored timestamps says 0.995 (both computed).
 
-## Repository map
+## Repository Layout
 
 | Path | What it is | Chapter |
 |---|---|---|
@@ -173,9 +173,9 @@ measurement that stopped it. Five of them:
 | [`results/`](results/) | the data behind every table and figure | [6](docs/06-experiments.md) |
 | [`docs/`](docs/README.md) | nine chapters and a glossary; `docs/anim/` draws every figure | |
 | [`tests/`](tests/) | tests that run on a laptop; `tests/kernel/` needs the device | [9](docs/09-reproduce.md) |
-| [`compiler_patches/`](compiler_patches/) | a fix for an LLVM register-allocator defect we met on the way | [8](docs/08-what-eight-days-taught-us.md) |
+| [`compiler_patches/`](compiler_patches/) | a fix for an LLVM register-allocator defect we met on the way | [8](docs/08-lessons-learned.md) |
 
-## Reproducing
+## Reproducing the Results
 
 `python -m pytest tests -m "not gpu"` runs on a laptop, and every figure redraws from `results/` with its script in
 `docs/anim/`. On an MI355X, `benchmarks/check_build.py` and `benchmarks/output_bits.py` show that the published
@@ -183,7 +183,7 @@ kernel compiles to the instructions and returns the output bits of the kernel we
 [Chapter 9](docs/09-reproduce.md) has the command behind every table and figure, what it needs, and what we did not
 run again.
 
-## How to cite Z-MoE
+## How to Cite Z-MoE
 
 Thank you for citing our work.
 
@@ -214,7 +214,7 @@ Z-MoE builds on Stream-K:
 }
 ```
 
-## License and acknowledgments
+## License and Acknowledgments
 
 MIT; see [LICENSE](LICENSE). The kernel is written in [FlyDSL](https://github.com/ROCm/FlyDSL), and the
 baseline we measure against is FlyDSL's own MoE kernel. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists the

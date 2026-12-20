@@ -1,6 +1,6 @@
 [Z-MoE](../README.md) / Chapters
 
-# The chapters
+# Documentation
 
 | | Chapter | What it covers | Minutes | The code it explains |
 |---|---|---|---|---|
@@ -11,11 +11,11 @@
 | 5 | [From a torch module to one launch](05-using-it.md) | how to install it, call it from torch, and choose between the default and the fast variant | 9 | [zmoe/nn.py](../zmoe/nn.py), [examples/](../examples/) |
 | 6 | [Against the baseline at its best: the table, and how it was measured](06-experiments.md) | every workload point with its wins and losses, and the method behind the numbers | 25 | [benchmarks/held.py](../benchmarks/held.py), [results/](../results/) |
 | 7 | [What did not work, and why each idea failed](07-what-did-not-work.md) | sixteen ideas, each with the bound that made it look right and the measurement that stopped it | 11 | the fields of `ZMoeConfig` in [zmoe/kernel/zmoe.py](../zmoe/kernel/zmoe.py) |
-| 8 | [What eight days taught us about measuring a kernel](08-what-eight-days-taught-us.md) | seven beliefs that a measurement changed, and eight rules for measuring a kernel | 8 | |
+| 8 | [What eight days taught us about measuring a kernel](08-lessons-learned.md) | seven beliefs that a measurement changed, and eight rules for measuring a kernel | 8 | |
 | 9 | [Reproducing every table and figure](09-reproduce.md) | the command behind each number, what it needs and how long it takes | 7 | [benchmarks/](../benchmarks/), [docs/anim/](anim/) |
 | | [Glossary](glossary.md) | the words of the kernel, the device and the measurements, one or two lines each | | |
 
-## Four ways through
+## Reading Guide
 
 - To use it: chapter 5, then the four [examples](../examples/).
 - To understand the idea: chapters 1 to 3, then run [zmoe/sketch.py](../zmoe/sketch.py), the algorithm in plain torch, on your laptop.

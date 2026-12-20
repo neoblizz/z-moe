@@ -1,4 +1,4 @@
-# The drawings
+# Figures
 
 Every figure in `docs/fig/` is drawn by one script here, from the planner's own numbers or from the data in
 `results/`. Nothing is drawn by hand and no number is typed into a frame: each script recomputes what it shows and

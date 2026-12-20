@@ -1,4 +1,4 @@
-# Thread traces
+# Thread Traces
 
 A thread trace records, for the wavefronts on a few compute units, when every instruction started, how long it
 stalled and how long it ran. We used traces for two questions: for what share of a call the matrix units are busy,
@@ -13,7 +13,7 @@ and where the rest of the time goes. A traced launch runs under the profiler and
 The trace decoder is not part of ROCm 7.2.0. Download `rocprof-trace-decoder` 0.1.6 from its upstream release and
 pass the directory of `librocprof-trace-decoder.so` to `capture.sh -l`.
 
-## A trace of the 4,096-token point
+## Capturing a Trace
 
 ```sh
 benchmarks/trace/capture.sh -r '^zmoe$' -c 4 -e 0xFFFFFFFF -i 9 -b 0x7FFFFFFF -l $DECODER/lib -o out/att -- \
@@ -26,7 +26,7 @@ python benchmarks/trace/bubble_report.py out/att/ui_output_agent_*_dispatch_* --
 and `-i 9` picks the launch numbered 9 of the 12 the driver makes. For the baseline, trace its two kernels with
 `-r` set to their names (`capture.sh -m discover` lists the kernel names of a driver).
 
-## How to read the two reports
+## Reading the Reports
 
 `matrix_units.py` applies one rule: a matrix instruction is issued at the start of its record plus its stall, and
 its matrix unit is busy for the 16 ticks from there. On the trace of the default build at the 4,096-token balanced
@@ -46,7 +46,7 @@ instruction is in the class `stall` while the matrix unit works, so its stall sh
 more than one wavefront shares a SIMD. The baseline's two kernels keep 1.96 and 3.91 wavefronts resident per SIMD
 at this point, Z-MoE 1.00: compare kernels by `matrix_units.py` and use `bubble_report.py` to find the sites.
 
-## What ran in this layout
+## What We Ran
 
 On day 10 we ran `matrix_units.py` as it is here on the stored export of that Z-MoE trace, on a machine without a
 GPU: the three lines above are its output, and it took 63 s for 1.6 GB. `bubble_report.py --selftest` passes. Both

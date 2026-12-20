@@ -1,4 +1,4 @@
-# Benchmarks and checks
+# Benchmarks and Checks
 
 Every claim of this repository about speed or correctness comes from a script in this directory. Each is a plain
 Python or shell script with a docstring that says what it measures, what it needs and how long it takes. This page
@@ -30,7 +30,7 @@ export ZMOE_ROUTING_TRACE=$PWD/benchmarks/routing/qwen3_30b_a3b_swebench_cc.npz
 The four checks below ran on system B with torch 2.14.1+rocm7.2, each as one command on one MI355X: checks 1 and
 4 on day 10, checks 2 and 3 on day 9.
 
-## 1. The published kernel is the measured one: its instructions
+## 1. Instruction Listings
 
 `check_build.py` compiles every kernel of a build without launching it and prints the md5 of each final ISA
 listing. On day 9 we ran it from this tree, and we ran the same check from the tree that the numbers of record were
@@ -76,7 +76,7 @@ that [docs/05-using-it.md](../docs/05-using-it.md) pins, without the patch of
 [compiler_patches/](../compiler_patches); another compiler gives other listings, and then the verdict column is
 what counts.
 
-## 2. The published kernel is the measured one: its output bits
+## 2. Output Bits
 
 ```sh
 python benchmarks/output_bits.py
@@ -99,7 +99,7 @@ hash per call: the reference file then held only the total of the fast variant. 
 two GPUs, with the same total. The reference holds for the torch build named in the last line, because the weights
 are drawn by a torch generator on the GPU.
 
-## 3. The correctness matrix
+## 3. Correctness Matrix
 
 ```sh
 python benchmarks/correctness_matrix.py
@@ -128,7 +128,7 @@ A row with ties has elements outside the tolerance that are all rounding ties of
 kernel rounds h from fp32 accumulators and the reference from fp64. The script accepts a tie only when the exact h
 lies within 0.001 ulp of it; the farthest one in this run was 6e-05 ulp away.
 
-## 4. Held timing against the baseline
+## 4. Held Timing
 
 ```sh
 python benchmarks/held.py --points showcase,m64dec,m1024real --baseline --aa
@@ -181,7 +181,7 @@ On day 10 we also ran the command at `m64dec` alone on system A, in the last che
 1.130 of the baseline's time and the fast variant 1.077, against 1.102 and 1.052 of record. The class is the same,
 and both are 0.025 to 0.028 further from the baseline than the record.
 
-## The other scripts
+## Other Scripts
 
 `balance.py` ran on day 10 on system B at the 4,096-token balanced point, with the op's own grid: 50 stamped
 launches out of 3,000 held ones. Over the 50 launches the medians are 1,921.8 µs of busy time per workgroup, a
