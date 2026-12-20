@@ -29,11 +29,11 @@ check compile never comes from there (limit 1 below), so every process reads eve
 were measured on one MI355X of system B on day 9, with the builds already in the disk cache.  The first call of a
 small layer (H 256, I 256, 16-row build) took 6.5 s with bf16 weights and 11.6 s with MXFP4 weights.  With
 ZMOE_SKIP_CHECKS=1 it took 1.2 s and 1.6 s.  At DeepSeek-V3's shape the check of one of the seven default builds took
-7 to 49 s and that of a build of fast=True 13 to 58 s.  Where its weights need no channel exponents, a layer with
-fast=True makes one build more than it launches, namely the build that holds the channel tables.  The guard reads that
-one too, so the first call above the fast line waited for two checks.  At 4,096 tokens of DeepSeek-V3's shape that
-call took 135 s.  Without fast it took 53 to 62 s, and with ZMOE_SKIP_CHECKS=1 it took 4.7 s.  `seconds` in a verdict
-is what the check of that build took.
+7 to 49 s and that of a build of fast=True 13 to 58 s, in a run that only compiled the builds, one after the other.
+Where its weights need no channel exponents, a layer with fast=True makes one build more than it launches, namely the
+build that holds the channel tables.  The guard reads that one too, so the first call above the fast line waited for
+two checks.  At 4,096 tokens of DeepSeek-V3's shape that call took 135 s.  Without fast it took 53 to 62 s, and with
+ZMOE_SKIP_CHECKS=1 it took 4.7 s.  `seconds` in a verdict is what the check of that build took.
 
 The guard has two known limits.
   1. The guard judges listings, and a kernel that comes out of FlyDSL's disk cache writes none.  A build whose check
@@ -99,8 +99,8 @@ def kernels_in(path):
 
 def functions_of(path):
     """One final ISA listing -> its functions as listings of their own.  The result is [path] for a listing of one
-    function, and otherwise a file per function next to it.  The lines of the other functions are left empty there,
-    so a line number in a finding is a line of the listing."""
+    function, and otherwise a file per function next to it.  The lines in front of the function are left empty
+    there, so a line number in a finding is a line of the listing."""
     lines = open(path).read().split("\n")
     ends = [i for i, line in enumerate(lines) if FUNC_END.match(line)]
     if len(ends) < 2:

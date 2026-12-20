@@ -128,7 +128,7 @@ lazy.finish()  # waits for the launch and checks it
 
 With `check=True`, the default, the layer synchronizes and checks every call. With `"next"` it checks a call at the start of the next one, and with `False` it leaves every check to `finish()`. That method launches a failed call again where it can and raises an error otherwise.
 
-When two processes run the layer on one GPU, pass `share_n=2` in both of them. With the default value, two launches that meet on the GPU wait for each other until the deadline of 2 s and are then launched again. This case is described with the other limitations in [6. Experiments](06-experiments.md#limitations).
+When two processes run the layer on one GPU, pass `share_n=2` in both of them. With the default value, two launches that meet on the GPU wait for each other until the deadline of 2 s and are then launched again. A layer that is built with `share_n` above 1 does not have the single plan launch. Its calls above 256 tokens run FlyDSL's sorter and the plan kernel as separate launches before the compute launch. This case is described with the other limitations in [6. Experiments](06-experiments.md#limitations).
 
 ## Checking an Output
 

@@ -14,7 +14,7 @@ A call gets one of three cuts (docs/02-the-idea.md walks through them):
                k equal slices and each slice is one workgroup, so no workgroup crosses a tile boundary.  The
                test is grid_slices(), with the fitted constant SEAM = 24.
   equal-unit   Rank w owns the units [w T // n, (w + 1) T // n) on n = min(g, T) ranks.
-  by work      Calls above 256 tokens whose tiles differ in real 16-row blocks.  The tiles lie on a cost line,
+  by work      Only sorter-plan calls whose tiles differ in real 16-row blocks.  The tiles lie on a cost line,
                and the ideal cut of a rank moves to a tile boundary when that is nearer than a seam is worth
                (zmoe.kernel.cut.cut_table with the production cost model).
 
@@ -50,9 +50,10 @@ SEAM = 24  # the grid rule's constant: the price of crossing a tile boundary, in
 def tile_height(M, K, E, top=128, cus=CUS):
     """The tile height in rows is the smallest power of two >= 2 M K / max(E, cus), limited to [16, top].
 
-    That is twice the mean number of rows of an expert, so under near-uniform routing every expert
-    still fits in one tile.  top is the tallest tile a build has, which is 128 rows with MXFP4 weights
-    and 64 with bf16 weights."""
+    When there are at least as many experts as compute units, that is twice the mean number of rows of
+    an expert, so under near-uniform routing every expert still fits in one tile unless top limits the
+    height.  With fewer experts it is twice the mean number of rows per compute unit.  top is the tallest
+    tile a build has, which is 128 rows with MXFP4 weights and 64 with bf16 weights."""
     bm, d = 16, max(E, cus)
     while bm < top and bm * d < 2 * M * K:
         bm *= 2
@@ -74,9 +75,10 @@ def plans_itself(M, K, E, bm):
 def grid_slices(tiles, U, g, cus=CUS, seam=SEAM):
     """The grid rule gives the number k of equal slices of every tile, or 0 where the grid is not aligned.
 
-    k is the largest power of two that g // tiles holds (3 where g // tiles is 3), and tiles x k workgroups
-    work.  The rule prices the workgroups without work against the cuts inside a tile (338 and 662 are fitted
-    constants, and a cut inside a tile costs `seam` tile-times).  It aligns iff
+    k is the largest power of two that both g // tiles and U hold (3 where g // tiles is 3 and U >= 3), and
+    tiles x k workgroups work.  The rule prices the workgroups without work against the cuts inside a tile
+    (338 and 662 are fitted constants, and a cut inside a tile costs `seam` tile-times).  It aligns iff
+    0 < tiles <= g and
     tiles (cus - tiles k) 338 < seam (662 cus + 338 tiles k)."""
     room, k = g // max(tiles, 1), 1
     for j in range(1, U.bit_length()):
@@ -219,7 +221,8 @@ class Plan:
     def row_shares(self):
         """True where the reducers of a token row divide that row among themselves.  Otherwise all reducers
         take an equal share of all lines.  The kernel takes row shares only where they cannot change a bit of
-        y, that is, with shares of at most 16 lines in a call without a cut table."""
+        y, that is, where there are at least as many reducers as token rows, the largest share has n <= 16
+        lines, a tile can have at most 32 // n writers, and the call has no cut table."""
         R, M, L, T = self.reducers, max(self.M, 1), self.H // 32, max(self.T, 1)
         most = max((M * L + R - 1) // R, (L + R // M - 1) // max(R // M, 1))  # lines of the largest share, either way
         writers = self.slices or (self.U * self.workers + T - 1) // T + 1  # writers of a tile, at most

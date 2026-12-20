@@ -5,10 +5,11 @@ weights and routing generators.
     inp = make_inputs(64, "uniform", W, seed=0)   # x, topk_ids, topk_weights for 64 tokens
     y_ref = inp.reference()                       # fp64 [M, H]
 
-Everything is drawn from seeded torch generators. The weights are drawn on the device they live
-on, and x and the routing are drawn on the CPU. The same seed, device type and torch build give
-the same tensors, and the published output hashes are computed from exactly these. Another torch
-build or another device type can give other values.
+Everything is drawn from seeded torch generators, except that `replay_routing` draws with a
+seeded numpy generator. The weights are drawn on the device they live on, and x and the routing
+are drawn on the CPU. The same seed, device type and torch build give the same tensors, and the
+published output hashes are computed from exactly these. Another torch build or another device
+type can give other values.
 
 The kinds of routing (`routing=`) are:
 

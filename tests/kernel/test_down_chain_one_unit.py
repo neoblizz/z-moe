@@ -2,7 +2,7 @@
 column passes.
 
 Weights, scales and h are loaded into registers, and there is no ring, no barrier and no progress store between
-the column groups.  The reference build of the bit tests is g1x=False, dp1=False.
+the column groups.  The reference build of the bit tests is g1x=False, dp1=False, dpu=0.
 
     python -m pytest tests/kernel/test_down_chain_one_unit.py
 """

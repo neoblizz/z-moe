@@ -123,7 +123,8 @@ def static(c, d, caption):
 
 
 def ends(c, d, group, idle):
-    """Write the end of every lane at the bar end.  Idle is an empty dashed cell up to the longest lane."""
+    """Write the end of every lane at the bar end, or after a dashed cell that is narrower than 40 px.
+    Idle is an empty dashed cell up to the longest lane."""
     vals = d["turn_ends"] if group == 0 else d["share_ends"]
     longest = max(vals)
     for w, v in enumerate(vals):

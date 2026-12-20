@@ -7,13 +7,14 @@ It picks the height per call, on the host, from what is known before anything ru
 
     BM(M) = the smallest power of two >= 2 M K / max(E, CUS), clamped to [16, 128]      (bf16 weights: [16, 64])
 
-That is twice the mean number of rows per expert (per workgroup when there are fewer experts than CUs).  Under
-near-uniform routing every expert still fits in one tile at that height, so the tiles fit a grid of one workgroup per
-CU.  The rule needs no table and no search.  However, it cannot know the tile count of the actual routing (the best
-height is the smallest whose tiles fit the grid).  We measured the regret against the best height per point on the
-first system.  On DeepSeek-V3 it is 0.65 to 1.1 % on average, but 16 % at worst on single trace windows where the
-tiles exceed the grid by a few.  That was the case at M 256 real routing with 260 tiles at BM 16 and at M 1024 with
-269 at BM 64.  The rule is NOT as good on other shapes (3.3 % on Qwen3-30B-A3B, 4.3 % on the DeepSeek-V3 TP8 shard).
+With at least as many experts as CUs that is twice the mean number of rows per expert, so under near-uniform routing
+every expert still fits in one tile.  With fewer experts it is twice the mean number of rows per workgroup, so the
+tiles still fit a grid of one workgroup per CU.  Neither holds where the clamp limits the height.  The rule needs no
+table and no search.  However, it cannot know the tile count of the actual routing (the best height is the smallest
+whose tiles fit the grid).  We measured the regret against the best height per point on the first system.  On
+DeepSeek-V3 it is 0.65 to 1.1 % on average, but 16 % at worst on single trace windows where the tiles exceed the grid
+by a few.  That was the case at M 256 real routing with 260 tiles at BM 16 and at M 1024 with 269 at BM 64.  The rule
+is NOT as good on other shapes (3.3 % on Qwen3-30B-A3B, 4.3 % on the DeepSeek-V3 TP8 shard).
 
 Under an expert mask that enables at most half of the experts (an expert-parallel shard) another rule applies.  The
 shard sees about k nl / E routes per token and has fewer tiles than workgroups, and every tile is K-split.  The best

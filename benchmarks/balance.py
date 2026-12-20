@@ -2,9 +2,10 @@
 """This script measures the busy time of every workgroup of one call from stamps that the kernel takes itself.
 
 The script shows whether the workgroups of a call finish their work at the same time. The op picks the tile height
-of the point, and the measured kernel is the same source built with `ktime=True`, which takes five clock reads per
-workgroup (the 100 MHz reference clock, 10 ns a tick). The script reads them as one time axis for all workgroups.
-The plan is made once, then the compute kernel is launched back to back and one launch in --every is decoded.
+of the point, and the measured kernel is the same source built with `ktime=True`, which records up to six clock
+reads per workgroup (the 100 MHz reference clock, 10 ns a tick). The script reads them as one time axis for all
+workgroups. The plan is made once, then the compute kernel is launched back to back and one launch in --every is
+decoded.
 
     busy   start -> end of work    (kernel entry to the last work instruction, just before the workgroup's flag store)
     wait   end of work -> end of the wait    (default build: until the first columns of this workgroup's share are complete; without the column frontier: until every worker flag is seen)

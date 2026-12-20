@@ -1,7 +1,8 @@
 """This example prints two small plans and shows which workgroup owns which units.
 
-Both plans are printed as one lane per workgroup.  They are the two examples that every figure of this
-repository uses, and they need no GPU, because zmoe.plan is the kernel's arithmetic on the host.
+Both plans are printed as one lane per workgroup.  In docs/anim, the figure scripts schedule.py and
+cost_line.py use the first plan, and cut.py, grid.py, words.py and reduce.py use the second.  The plans
+need no GPU, because zmoe.plan is the kernel's arithmetic on the host.
 
 1. The first plan has six tiles that cost differently.  A tile is one expert and a block of its token rows.
    Only its real 16-row blocks are computed, so a tile with 4 blocks costs more than a tile with 1.  Handing

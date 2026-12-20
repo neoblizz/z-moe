@@ -3,7 +3,8 @@ against the fp64 reference.
 
     python tests/kernel/goal_matrix.py [--shapes small,dsv3,tp8] [--launches 20] [--json out.json]
 
-The exit status is 1 when a row fails.  A row passes when no element is outside the tolerance, or when every
+The exit status is 1 when a row fails.  A row passes when no element is NaN, all launches of the row return
+the same bits, the status is 0 without a retry, and either no element is outside the tolerance or every
 element outside it is explained by rounding ties of h (explain_ties).  The tests import its helpers.
 """
 

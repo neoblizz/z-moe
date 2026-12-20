@@ -27,7 +27,7 @@ GRIDS = (1, 2, 3, 4, 6, 7, 8, 12, 64, 100, 255, 256, 257, 300, 512, 1000)
 
 
 def routing(rng, M, K, E):
-    """Rows per expert of a random call, at most M per expert and M K in total."""
+    """Rows per expert of a random call, M K in total before rounding and at most M per expert."""
     kind = rng.choice(("uniform", "skewed", "balanced", "hot", "few"))
     if kind == "balanced":
         return [M * K // E] * E

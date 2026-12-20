@@ -2,12 +2,13 @@
 
 (1) Direct plans are tested under an expert mask.  A shard of an expert-parallel layer holds a subset of the
 experts and gets an expert mask.  The compute kernel plans by itself and drops the routes to disabled experts.
-Every case runs the masked direct launch against the fp64 formula with the weights of the masked routes set to 0,
-and compares it bit for bit with the sorter path under the same mask, for every g of the suite.  The tests also
-cover an unmasked call after a masked one, mask updates in place, and a token whose routes are all disabled
-(y = 0).
-(2) The seam constant of the grid rule follows the tile's stream time (24 x 2048 / I for I < 2048).  The tests
-check the device rule against its host mirror on shapes with small I.
+Every case of test_masked_direct runs the masked direct launch against the fp64 formula with the weights of the
+masked routes set to 0, and compares it bit for bit with the sorter path under the same mask, for every g of the
+suite (uniform routing at M 256 skips three of them).  The tests also cover an unmasked call after a masked one,
+mask updates in place, and a token whose routes are all disabled (y = 0).
+(2) The seam constant of the grid rule is 24 by default.  With ZMoeConfig(SEAM=None) it follows the tile's stream
+time (24 x 2048 / I for I < 2048).  The tests check the device rule against its host mirror on shapes with
+small I.
 
     python -m pytest tests/kernel/test_expert_mask.py
 """

@@ -245,8 +245,9 @@ def cs_norms(cfg, w2, s2):
     """Packed MXFP4 down projection (the op's w2, s2) -> the squared norm of every row ([E, H], float64) and the
     smallest E8M0 byte in 1 .. 254 of every row ([E, H], 255 where it has none).  A weight is c / 2 x 2^(byte - 127)
     with c in (0, 1, 2, 3, 4, 6, 8, 12).  The 32 squares of a scale block therefore sum to an integer times
-    4^(byte - 128), so the float64 sum is exact while the scale bytes of a row lie within 20 of each other.  Bytes 0
-    and 255 (the kernel's scale is then 0 or infinite) count as zero rows here and are never folded."""
+    4^(byte - 128), so the float64 sum is exact while the scale bytes of a row lie within 17 of each other (for I
+    up to 3072).  Bytes 0 and 255 (the kernel's scale is then 0 or infinite) count as zero rows here and are never
+    folded."""
     E, H, I = cfg.E, cfg.H, cfg.I  # noqa: E741
     mag = torch.tensor([0, 1, 2, 3, 4, 6, 8, 12] * 2, dtype=torch.int32, device=w2.device) ** 2
     lut = (mag[:, None] + mag[None, :]).reshape(256)  # a byte holds two codes
@@ -298,8 +299,8 @@ def cs_tables(cfg, w2, s2):
 
 def compile_only(cfg: ZMoeConfig, compute=True, p1kt=False, p1skew=()):
     """Compile the kernels of a build without running them (for ISA dumps: FLYDSL_DUMP_IR=1 FLYDSL_DUMP_DIR=...).  The
-    kernels are the compute kernel (not with compute=False), the plan tail and, with cfg.plan_one, the one-launch plan
-    kernel (with p1kt, its debug build)."""
+    kernels are the compute kernel (not with compute=False), the plan tail (with the lock sorter in a cfg.LOCK build)
+    and, in a build that has it (cfg.P1), the one-launch plan kernel (with p1kt, its debug build)."""
     s = torch.cuda.current_stream()
     if compute:
         compile_zmoe(cfg)._compile_only(*([0] * 15), 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, s)
@@ -794,10 +795,10 @@ class ZMoe:
         return stream
 
     def plan(self, topk_ids, topk_w, expert_mask=None, g=None, dedup=False):
-        """Launch the sorter and the plan tail.  topk_ids is i32 [M, K], topk_w is f32 [M, K] and expert_mask is
-        i32 [E] (0 = routes to that expert are dropped).
+        """Launch the sorter and the plan tail, which are one kernel where the one-launch plan applies.  topk_ids
+        is i32 [M, K], topk_w is f32 [M, K] and expert_mask is i32 [E] (0 = routes to that expert are dropped).
         g: the grid the cut table is made for (None: one workgroup per CU).  compute() at another grid remakes the
-        table (one more tiny launch).
+        table (one more tiny launch), and in a build with lock_on or hot_even it makes the whole plan again.
         dedup (finish() only): topk_w already carries, in every slot, the sum over the slots of its token that name
         the same expert, and the plan's duplicate check is off for this plan."""
         cfg, M = self.cfg, topk_ids.shape[0]

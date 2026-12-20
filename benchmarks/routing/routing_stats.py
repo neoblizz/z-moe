@@ -39,7 +39,7 @@ BM = 64
 
 
 def call_stats(ids, E):
-    """ids [M, K] -> dict."""
+    """ids [M, K] -> tuple of the statistics, in the order of COLS."""
     M, K = ids.shape
     c = np.bincount(ids.reshape(-1), minlength=E).astype(np.float64)
     mean = K * M / E

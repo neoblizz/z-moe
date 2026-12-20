@@ -20,8 +20,8 @@ the hold. The baseline keeps buffers of its own in the arena.
 A line of the output gives the time per call in us (mean over the rounds of the median of a hold, with p10 and
 p90) and the mean per call. It then gives the ratios to the first arm, to the preceding arm when --pairs is given,
 and to the baseline. Every ratio is given by median and by mean. The draws of a point differ in work, so the mean
-decides. A line whose p90 is more than 1.05 times its median says so. The A/A ratio is the resolution of the run,
-so a ratio nearer to 1 than that is not an effect.
+decides. A line whose p90 is more than 1.05 times its median, or whose median is more than 1.05 times its p10,
+says so. The A/A ratio is the resolution of the run, so a ratio nearer to 1 than that is not an effect.
 
 In sync mode the script waits for the device after every call. In queued mode it issues bursts of 58 unchecked
 calls and one finish(), and reports the time per call.

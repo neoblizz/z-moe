@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """This script computes by arithmetic the bytes a call needs and the bytes its loops issue.
 
-The script shows three computed figures per call, to put next to the counted bytes:
+The script computes three figures per call, to put next to the counted bytes:
 
     floor   the same for every kernel at a point: the weights of the active experts once, x once (M x H x 2), y once
     need    every byte once per reader: the weights of every tile (Z-MoE) or row block (baseline) once, the x rows
@@ -60,7 +60,7 @@ def gpasses(n, sizes):
 
 def tiles_of(counts, BM):
     """Rows of every tile or row block. The experts come in id order, and an expert's rows are cut into blocks of
-    BM with the last one short."""
+    BM, of which the last can be short."""
     out = []
     for r in counts:
         while r > 0:

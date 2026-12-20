@@ -38,8 +38,8 @@ Time is counted per instruction record in the following classes, which tile the 
   launch      wave begin -> first instruction (launch latency; cannot be removed by scheduling)
   drain       s_endpgm duration + last instruction -> wave end (store drain)
 BUBBLE = wait_mem + wait_lds + wait_smem + barrier + sleep_poll + idle_gap
-To include stall_VMEM/stall_LDS/stall_SMEM, add --stall-is-bubble. stall_VALU never counts, because the unit is
-busy, which is the opposite of a bubble.
+To include stall_VMEM/stall_FLAT/stall_LDS/stall_SMEM, add --stall-is-bubble. stall_VALU never counts, because
+the unit is busy, which is the opposite of a bubble.
 
 Every wavefront is split into two phases, "body" and "tail" (end-of-workgroup reduction), at the first
 instruction matching --tail-regex (regex on "ISA | source file:line"), or with --tail-at-first-poll at the first

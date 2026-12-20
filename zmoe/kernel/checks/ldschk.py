@@ -10,7 +10,7 @@ The hazard is that an LDS read (`ds_read*`) that has been issued but not waited 
 ordered against a younger asynchronous load into LDS (`buffer_load ... lds`, "DMA" below) of the same wavefront.
 When the CU holds wavefronts of another workgroup the read can return the bytes the load wrote.  That is how builds
 with bf16 weights came out a few ulp off, with status 0, in 45 % of the launches next to a second process on the
-same GPU (docs/03-the-kernel.md).
+same GPU (docs/08-lessons-learned.md).
 
 At every instruction the check computes the SET OF POSSIBLE SEQUENCES of LDS reads that are issued and not yet waited
 for.  The computation is a forward dataflow over the control-flow graph of the kernel (the labels and branches of the

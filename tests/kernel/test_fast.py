@@ -2,10 +2,10 @@
 switch is off by default.
 
 The flag is a preset over existing fields and is resolved per build.  A field that the caller names keeps the
-caller's value.  With MXFP4 weights the flag sets slab_q15 at every tile height, pass_cut in the 16-row build and
-lock_on in the 64-row build.  With bf16 weights it changes nothing.  The tests check the preset per build, that
-the flag off is the default configuration with the same bits, the results on the small shape and on DeepSeek-V3,
-and that small calls run the default build.
+caller's value.  With MXFP4 weights the flag sets slab_q15 and slab_cs at every tile height, pass_cut in the
+16-row build and lock_on in the 64-row build.  With bf16 weights it changes nothing.  The tests check the preset
+per build, that the flag off is the default configuration with the same bits, the results on the small shape and
+on DeepSeek-V3, and that small calls run the default build.
 
     python -m pytest tests/kernel/test_fast.py
 """

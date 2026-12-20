@@ -41,7 +41,8 @@ def find(d, pat):
 
 
 def load(d):
-    """-> (dispatches: id -> dict(name, grid, t0, t1, c={counter: value}), run records, cal records, clk)."""
+    """-> (dispatches: id -> dict(name, grid, wg, t0, t1, c={counter: value}), run records, cal records, clk,
+    path of the counter file)."""
     disp = {}
     cc = find(d, "*counter_collection.csv")
     if cc is None:
@@ -91,7 +92,8 @@ LAST = re.compile(r"^(zmoe|gemm2_.*)$")
 
 
 def attribute(disp, runs):
-    """-> {dispatch id: (run, call)} by time and by order, and the number of dispatches where both exist and differ."""
+    """-> {dispatch id: (run, call)} by time and by order, and the line `attribution`, which gives the number of
+    dispatches where both exist and differ."""
     wins = [(a, b, ri, ci) for ri, r in enumerate(runs) for ci, (a, b) in enumerate(r["t"])]
     (cl, n_in) = clock_shift(disp, [(a, b) for a, b, _, _ in wins], CLK)
     by_t = {}

@@ -4,9 +4,11 @@
     y = layer(x, topk_ids, topk_weights)
 
 On an MI355X with FlyDSL a call runs the Z-MoE kernel. A call of up to 256 tokens is one launch,
-and a larger call is a plan launch and the compute launch. On any other machine a call computes
-the fp64 reference of `zmoe.reference` and rounds it to bf16. This is the output that the kernel
-is checked against, and it is computed at the speed of a loop over the experts.
+and a larger call is normally a plan launch and the compute launch. This applies to layers with
+at most 256 experts and at most 8 experts per token that are built with the default `share_n`.
+On any other machine a call computes the fp64 reference of `zmoe.reference` and rounds it to
+bf16. This is the output that the kernel is checked against, and it is computed at the speed of
+a loop over the experts.
 
 The kernel is built per tile height, and the first call that needs a height compiles its build.
 Before that build is launched, the guard of `zmoe.kernel.checks` reads its instruction listing,
@@ -126,8 +128,8 @@ class MoEFFN(torch.nn.Module):
     def from_weights(cls, gate: Tensor, up: Tensor, down: Tensor, *, top_k: int, **kwargs) -> "MoEFFN":
         """Make the layer from gate, up [E, I, H] and down [E, H, I], whose shapes give the sizes.
 
-        bf16 tensors are used as they are, without a copy, and a tensor of another dtype is cast,
-        which copies it. With `weight_format="mxfp4"` the weights are quantized by
+        Contiguous bf16 tensors are used as they are, without a copy, and a tensor of another
+        dtype is cast, which copies it. With `weight_format="mxfp4"` the weights are quantized by
         `zmoe.pack_mxfp4` and the layer computes with the quantized values.
         """
         if gate.dim() != 3 or up.shape != gate.shape or down.shape != (gate.shape[0], gate.shape[2], gate.shape[1]):

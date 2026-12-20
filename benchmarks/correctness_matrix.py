@@ -2,9 +2,10 @@
 """This script runs the correctness matrix, in which 350 rows of shape, routing and grid size are compared with the
 fp64 reference.
 
-The script shows that the kernel's output is inside the tolerance of `zmoe.tolerance` for grid sizes 1, 2, 7, 64,
-255, 256 and 257, on every routing we could think of, and that it repeats bit for bit. A row is one
-(shape, weights, routing, grid) and consists of 20 full calls, each into an output filled with NaN.
+The script shows that the kernel's output is inside the tolerance of `zmoe.tolerance`, apart from elements that
+are explained as rounding ties of the intermediate h, for grid sizes 1, 2, 7, 64, 255, 256 and 257, on every
+routing we could think of, and that it repeats bit for bit. A row is one (shape, weights, routing, grid) and
+consists of 20 full calls, each into an output filled with NaN.
 
 The small shape (E 128, K 8, H 256, I 512) is run with MXFP4 and with bf16 weights. The dsv3 shape is the
 DeepSeek-V3 layer (E 256, K 8, H 7168, I 2048) with MXFP4 weights, and the tp8 shape is one of eight

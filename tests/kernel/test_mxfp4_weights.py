@@ -3,8 +3,10 @@
 The kernel reads the packed tensors that FlyDSL's moe_2stage_a16wmix takes and converts them to bf16 in the
 sweeps.  The reference is the fp64 formula on the dequantized weights, which are exact in bf16, so the tolerance is
 the one of test_bf16_basics.py with no element outside.  Every configuration runs 20 launches back to back,
-alternating two inputs, into NaN-filled outputs.  The first output of each input is compared with the reference,
-all repeats must be equal bit for bit, and the status word must be 0 (test_any_grid.soak).
+alternating two inputs, into NaN-filled outputs.  It runs at most 4 launches in the timestamp build and, at
+g < 64, in the DeepSeek-V3 cases with M >= 1024 and in those of test_dsv3_big_tiles.  The first output of each
+input is compared with the reference, all repeats must be equal bit for bit, and the status word must be 0
+(test_any_grid.soak).
 ZMOE_REPS sets the repeats, and ZMOE_W4_BM="16,32,64,128" sets the tile heights of the DeepSeek-V3 cases.
 
     python -m pytest tests/kernel/test_mxfp4_weights.py

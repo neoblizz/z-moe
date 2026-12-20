@@ -2,9 +2,9 @@
 """This script reads from a thread trace when each matrix unit is busy.
 
 A compute unit of the MI355X has four SIMDs, each with one matrix unit, and a matrix unit accepts one matrix
-instruction (MFMA) per 16 clock ticks. The script reads the export of one traced launch and prints, per traced
-compute unit, how many matrix instructions its matrix units issued and for what share of the time they were busy.
-We compare kernels by that share, because a wavefront that is stalled behind another wavefront's matrix
+instruction (MFMA) per 16 clock ticks. The script reads the export of one traced launch and prints, over all traced
+compute units, how many matrix instructions their matrix units issued and for what share of the time they were
+busy. We compare kernels by that share, because a wavefront that is stalled behind another wavefront's matrix
 instruction looks idle in a trace viewer while the matrix unit works the whole time.
 
 The script applies one rule to the trace. An instruction record of the export is

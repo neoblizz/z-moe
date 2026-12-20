@@ -75,7 +75,7 @@ pytest registers the two options when `tests/kernel` or a file in it is named on
 | `test_fast.py` | the `fast` preset: what it sets per build, its results, where the op uses it | 30 | `gpu` |
 | `test_half_precision_slab.py` | half-size partial outputs (`slab_q15`, part of `fast`) | 342 | `gpu` |
 | `test_hot_even.py` | the rows of a hot expert laid evenly over its tiles (on by default) | 73 | `gpu` |
-| `test_lds_races.py` | the barriers `sr_sync` and `ring_sync` under delayed wavefronts; 4 controls | 9 | `gpu`, `controls` on some |
+| `test_lds_races.py` | the barrier `sr_sync` and the wait `ring_sync` under delayed wavefronts; 4 controls | 9 | `gpu`, `controls` on some |
 | `test_lds_waits.py` | the static LDS check on the seven default builds; `lds_sync` under delayed wavefronts; 3 controls | 13 | `gpu`, `controls` on some |
 | `test_lock_goal.py` | `lock_on` through the replayed-prefill rows of the correctness matrix | 7 | `gpu` |
 | `test_lock_rule.py` | lock-step row pieces (`lock_on`, part of `fast`): the host rule, the device plan against its mirror; 1 control | 97 | `gpu`, `controls` on some |

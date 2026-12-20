@@ -1,11 +1,12 @@
-"""Tests of the two barriers that order LDS reads against asynchronous loads into LDS.
+"""Tests of the barrier and the wait that order LDS reads against asynchronous loads into LDS.
 
-An LDS read that is issued but not waited for is not ordered against a younger asynchronous load into the same
-bytes.  ZMoeConfig.sr_sync puts a barrier between the reads of the tile's row table and the first load of the
-sweeps (token plan), and ZMoeConfig.ring_sync does the same for the bf16 sweeps.
+The design assumes that an LDS read that is issued but not waited for is not ordered against a younger
+asynchronous load into the same bytes.  ZMoeConfig.sr_sync puts a barrier between the reads of the tile's row
+table and the first load of the sweeps (token plan), and ZMoeConfig.ring_sync puts a wait between the reads of a
+ring slot and the loads that refill it (bf16 sweeps).
   test_skew_every_barrier     the default build with some wavefronts delayed behind every barrier: equal bit for bit
   test_sr_race_skew           control: the build without sr_sync is wrong under the same delay
-  test_bit_equal_without_the_barriers   control: on an idle GPU the two barriers change no bit
+  test_bit_equal_without_the_barriers   control: on an idle GPU the barrier and the wait change no bit
   test_lds_read_vs_async_load   control: the reproducer support/lds_race.py, a kernel without Z-MoE that
                               issues the read and the load with no wait between them
 
@@ -109,8 +110,8 @@ def test_skew_every_barrier(dsv3_w, bf_w, wd, mask):
 @pytest.mark.controls
 @pytest.mark.parametrize("wd", ["fp4", "bf16"])
 def test_bit_equal_without_the_barriers(dsv3_w, bf_w, wd):
-    """sr_sync=False, ring_sync=False is the kernel as it was before the two barriers.  On an idle GPU the barriers
-    do not change a bit."""
+    """sr_sync=False, ring_sync=False is the kernel as it was before the barrier and the wait.  On an idle GPU the
+    two do not change a bit."""
     W, pk = dsv3_w if wd == "fp4" else (bf_w, None)
     new, old = mk(W, pk), mk(W, pk, sr_sync=False, ring_sync=False)
     pts = [(1, "uniform", None), (16, "zipf", 7), (40, "uniform", 257), (64, "uniform", 255), (128, "replay:decode", None), (256, "zipf", 1000),

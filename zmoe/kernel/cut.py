@@ -9,13 +9,14 @@ and v is one unit.  Both come from a CostModel (see model()).  A whole tile is c
 integer cost blocks (a tile of one row block = QB blocks).  P is the prefix sum of c over the tiles in sorter order,
 and C = P[tiles].
 
-The cut rule is a closed form per rank w with one inequality:
-    x_w = w C / g                                  ideal cut on the cost line
+The cut rule is a closed form per rank w with one inequality, where ge is the number of ranks that get work
+(workers(), at most g):
+    x_w = w C / ge                                 ideal cut on the cost line
     tile t = the tile with P[t] <= x_w < P[t+1],   d = x_w - P[t]
     d < SNAP(n_t)           -> cut at the start of tile t          (whole tiles on both sides)
     c_t - d <= SNAP(n_t)    -> cut at the end of tile t
     else                    -> cut inside the tile at unit floor(d U / c_t)   (a seam: one more piece)
-Here SNAP(n) = snap_f F(n) + snap_s C / g (in 1 / 1024, from the model).  A cut inside a tile costs one more piece
+Here SNAP(n) = snap_f F(n) + snap_s C / ge (in 1 / 1024, from the model).  A cut inside a tile costs one more piece
 (F(n), plus one more writer for the reducers and more slab traffic for everybody, which grow with the share), whereas
 moving the cut to the boundary moves at most SNAP of work to the neighbor.  Each cut is snapped on its own from its
 ideal position, so the error of a share is bounded by 2 SNAP and never accumulates.  SNAP is capped at a third of the
@@ -55,7 +56,7 @@ def model(H, bpe, nm):  # noqa: ARG001
     """The production model, fitted on DeepSeek-V3 with MXFP4 weights on the MI355X.
     F is 10 + 30 n microseconds.  v is 28 + 0.5 n^2 microseconds per unit in builds up to BM 64 and
     17.5 + 3.5 n + 0.25 n^2 at BM 128 and up (the per-unit cost belongs to the kernel build).  Only ratios enter, and
-    both F and v scale with H, so H and the bytes per weight element are not used.  The fitted values are the five
+    both F and v scale with H, so H and the bytes per weight element are not used.  The fitted values are the seven
     coefficients, the snap distance 1.5 F and the count-line threshold 1.4.  The model was measured on the first
     system against a model made only of quantities of the problem (model_physical).  On DeepSeek-V3 it is 2.2 to
     3.5 % better (2.6 to 3.2 % in a second measurement, on other trace windows).  On the DeepSeek-V3 TP8 shard
@@ -98,7 +99,8 @@ def snap_k(n, U, m):
 def workers(g, C, cmax, U, mx=max, mn=min, k=int):
     """The number of ranks that get work.  The share C / ge is then at least one unit of the most expensive
     tile, so two neighboring cuts inside one tile are at least one unit apart.  With equal tiles the result is
-    min(g, units).  (mx, mn, k, sel: the DSL's max / min / constant / select when traced for the device.)"""
+    min(g, units).  (mx, mn, k, and sel in the functions below: the DSL's max / min / constant / select when
+    traced for the device.)"""
     return mx(k(1), mn(g, (C * U) // mx(cmax, k(1))))
 
 
@@ -123,9 +125,9 @@ def flat_rule(nt, U, g, C, cmax, flat, mx=max, mn=min, k=int):
 
 def near_equal(nt, C, cmax, flat, k=int):
     """The costliest tile is within flat / 1024 of the mean tile.  Only then may the grid rule (fewer workgroups, each
-    a power-of-two slice of ONE tile, see docs/02-the-idea.md) replace the cut by work, because with unequal tiles it
+    an equal slice of ONE tile, see docs/02-the-idea.md) replace the cut by work, because with unequal tiles it
     leaves the heavy ones to single workgroups.  With M 1024 real prefill routing at BM 128 we measured 2018
-    microseconds against 1409."""
+    microseconds with the grid rule against 1409 with the cut by work."""
     return nt * cmax * k(1024) <= C * k(flat)
 
 
@@ -274,8 +276,8 @@ def lock_target(C0, j, g, cb, nm, sel=lambda c, a, b: a if c else b, k=int):
 
 def lock_k(cnt, tiles, ok, Hn, Hd, sel=lambda c, a, b: a if c else b, mx=max, k=int):
     """The number of pieces of an expert with cnt rows and `tiles` production tiles, which is
-    round(cnt Hd / (16 Hn)) computed exactly (in 32-bit arithmetic, see lock_fits).  0 means cold (fewer than
-    two pieces, or no lock)."""
+    round(cnt Hd / (16 Hn)) computed exactly (in 32-bit arithmetic, see lock_fits), but not less than
+    `tiles`.  0 means cold (a rounded value below two, or no lock)."""
     a = cnt // k(16)
     b = cnt - a * k(16)
     k0 = (a * Hd + (b * Hd + k(8) * Hn) // k(16)) // mx(Hn, k(1))

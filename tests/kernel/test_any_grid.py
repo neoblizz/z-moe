@@ -2,7 +2,8 @@
 results, and they check that the ISA has no atomic instruction.
 
 Every configuration (shape, tile height, routing, M, g) is launched ZMOE_REPS times (default 20), alternating two
-inputs A and B of the same M on the same op.  A stale slab line, a stale flag or a reducer that ran before a writer
+inputs A and B of the same M on the same op.  In the timestamp build and in the DeepSeek-V3 cases with M >= 1024
+and g < 64 it is launched at most 4 times.  A stale slab line, a stale flag or a reducer that ran before a writer
 had finished then shows as a wrong or changing result:
   - the output is filled with NaN first, so every element must be written by the kernel,
   - the first output of A and of B is compared with the fp64 reference (with the tolerance of test_bf16_basics.py),

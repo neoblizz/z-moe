@@ -17,7 +17,7 @@ but was filled at `line` from a register that held something else.  Its neighbor
 consecutive argument dwords.  A group is a run of consecutive lanes written from consecutive scalar registers.  A
 group with ONE argument dword, in front, is a buffer resource made from an argument and is skipped.  Stale tags
 follow reloads, moves and re-spills.  At a join a value is stale only if it is the same stale lane on every path, so
-a report is definite, and a use that is stale on some paths only can be missed.  The detector reports every
+a report is definite, and a use that is stale on some paths only can be missed.  analyse() returns every
 instruction that READS a stale value (anything but a move, a spill or a reload), i.e. that computes with an argument
 that was never stored.  Only the reads that confirmed() keeps set the exit status.
 

@@ -138,7 +138,7 @@ class Recording(Canvas):
 
 
 def layout(d):
-    """Top of every group, and the height of the frame."""
+    """Top of every group, and bottom of the last one."""
     lines = [p for _, _, _, p in PARTS]
     tops, y = {}, Y0
     for i, p in enumerate(d["points"]):

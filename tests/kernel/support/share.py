@@ -9,7 +9,7 @@ prefilled with NaN.  It reports:
   mism      launches with status 0 whose bits differ (a wrong output that nothing reports), with n_bad, NaN and rows
   retries   relaunches after a flag-wait deadline that the op did by itself (y is then correct)
   raised    calls that raised (a deadline that was not repaired, an illegal access, ...)
-  ms        median and maximum wall time of a checked call
+  ms        median, p90 and maximum wall time per call
 """
 import argparse
 import os
