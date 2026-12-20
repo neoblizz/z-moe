@@ -36,12 +36,12 @@ def test_field_and_rule():
     f = {x.name: x.default for x in dataclasses.fields(ZMoeConfig)}
     assert f["zreg"] is None
     assert ZMoeConfig(BM=128, **kw).ZR is False  # the default build: the instructions as they were
-    for lever in ("chain_on", "slab_f16", "slab_q15", "slab_bf16"):
+    for lever in ("slab_q15",):
         assert ZMoeConfig(BM=128, **{lever: True}, **kw).ZR is True
     assert ZMoeConfig(BM=128, zreg=True, **kw).ZR is True
-    assert ZMoeConfig(BM=128, zreg=False, chain_on=True, slab_f16=True, **kw).ZR is False  # the build that spills, for an A / B comparison
-    c = ZMoeConfig(BM=128, slab_f16=True, **kw)
-    assert dataclasses.replace(c, slab_f16=False).ZR is False  # the fp32 twin of an f16 op: the default build again
+    assert ZMoeConfig(BM=128, zreg=False, slab_q15=True, **kw).ZR is False  # named off next to a lever: the build without it, for an A / B comparison
+    c = ZMoeConfig(BM=128, slab_q15=True, **kw)
+    assert dataclasses.replace(c, slab_q15=False).ZR is False  # the fp32 twin of a q15 op: the default build again
 
 
 @pytest.fixture(scope="module", params=[("cut_small", "mxfp4", 16), ("cut_small", "mxfp4", 64), ("cut_small", "mxfp4", 128), ("m2_small", "bf16", 16), ("m2_small", "bf16", 64)], ids=lambda p: f"{p[0]}-{p[1]}-{p[2]}")
@@ -67,11 +67,10 @@ def test_zreg_keeps_every_bit(pair, routing, M):
             assert torch.equal(ya.view(torch.int16), yb.view(torch.int16)), (routing, M, g, direct)
 
 
-@pytest.mark.parametrize("lever", [None, "slab_f16", "slab_q15"])
+@pytest.mark.parametrize("lever", [None, "slab_q15"])
 @pytest.mark.parametrize("routing,M,BM", [("replay:prefill", 2048, 128), ("replay:prefill", 1024, 64), ("replay:decode", 256, 32), ("replay:decode", 64, 16), ("uniform", 16, 16)])
 def test_dsv3_zreg_keeps_every_bit(routing, M, BM, lever):
-    """DeepSeek-V3, every tile height, the default build and the half-precision slabs (direct plans at M <= 256: the
-    case where a zero pinned with sched_sgpr faulted at height 16 with the f16 slab)."""
+    """DeepSeek-V3, every tile height, the default build and the q15 slab, with direct plans at M <= 256."""
     W = inputs.make_weights("dsv3", "mxfp4", seed=0)
     pk = inputs.preshuffle_mxfp4(W)
     kw = dict(H=W.H, I=W.I, E=W.E, K=W.K, BM=BM, w_dtype="fp4", **({lever: True} if lever else {}))
@@ -83,31 +82,3 @@ def test_dsv3_zreg_keeps_every_bit(routing, M, BM, lever):
         yb = b(inp.x, inp.topk_ids, inp.topk_w, g=g, y=nan_y(M, W.H))
         assert a.status() == 0 and b.status() == 0 and not torch.isnan(ya.float()).any()
         assert torch.equal(ya.view(torch.int16), yb.view(torch.int16)), (routing, M, BM, lever, g)
-
-
-@pytest.mark.parametrize("slab", ["slab_f16", "slab_q15"])
-@pytest.mark.parametrize("routing,M,BM", [("replay:prefill", 2048, 128), ("replay:prefill", 1024, 64), ("zipf", 1024, 64)])
-def test_dsv3_chain_with_packed_slab(routing, M, BM, slab):
-    """Chain seams + a half-precision slab (sorter plan, every g), the points of tests/kernel/test_chain_seams.py test_dsv3_chain
-    with its acceptance (at most 100 elements outside, cos) and the slab's rel-rms bound (tests/kernel/test_half_precision_slab.py);
-    bitwise repeatable; and the registers only: the same build with zreg off (the build that spills) gives
-    the same bits."""
-    W = inputs.make_weights("dsv3", "mxfp4", seed=0)
-    pk = inputs.preshuffle_mxfp4(W)
-    kw = dict(H=W.H, I=W.I, E=W.E, K=W.K, BM=BM, w_dtype="fp4", chain_on=True, **{slab: True})
-    op = ZMoe(ZMoeConfig(**kw), packed=pk)
-    old = ZMoe(ZMoeConfig(zreg=False, **kw), packed=pk) if (BM, slab) == (64, "slab_f16") else None
-    assert op.cfg.ZR
-    inp = inputs.make_inputs(M, routing, weights=W, seed=0)
-    ref = inp.reference()
-    for g in GS:
-        y = op(inp.x, inp.topk_ids, inp.topk_w, g=g, y=nan_y(M, W.H), direct=False)
-        assert op.status() == 0
-        m = inputs.compare(y, ref)
-        assert not m["nan"] and m["n_bad"] <= 100 and m["cos"] > 0.99999 and m["rel_rms"] < 1.8e-3, (routing, M, BM, g, m)
-        y2 = op(inp.x, inp.topk_ids, inp.topk_w, g=g, y=nan_y(M, W.H), direct=False)
-        assert torch.equal(y.view(torch.int16), y2.view(torch.int16)), (routing, M, BM, g)
-        if old is not None:
-            y3 = old(inp.x, inp.topk_ids, inp.topk_w, g=g, y=nan_y(M, W.H), direct=False)
-            assert torch.equal(y.view(torch.int16), y3.view(torch.int16)), (routing, M, BM, g)
-    assert op.retries == 0 and getattr(op, "wide_fallbacks", 0) == 0

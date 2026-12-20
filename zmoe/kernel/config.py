@@ -30,9 +30,6 @@ PL_SR, PL_RP, PL_TE = 0, 1024, 2048
 BIG = 0x7FFFFFFF
 CUT_HDR = 4  # plan cut table (i32): [0] ranks that work, [1] the grid it was made for, [2] bit 0 count line used, bit 1 tiles of near-equal cost, [3] C;
 #              then cut[0 .. g] (units), then per tile: first writer | writers << TW_SH
-#              chain seams (ZMoeConfig.chain_on): cut[w] carries the kind of the cut in its top bits (ZC.CM_SH,
-#              kernel/cut.py); a chain tile's word is (owner, 1)
-EARLY_OFF = 64  # the early flag of rank r (chain seams: its part of its last tile is published), bytes behind its done flag
 
 
 TW_SH = 20
@@ -136,7 +133,6 @@ class ZMoeConfig:
     # correct); the deadlock argument assumes launch id -> XCD = id % XCDS and that an XCD starts its ids in order.
     XCDS: int = 8
     CUS: int = 256  # reducer cap: one workgroup per CU is always co-resident
-    ksplit_on: bool = False  # K split of the one-unit gate / up pass (see `ksplit` below); off by default
     # Grid rule: what a workgroup that crosses a tile boundary costs, in tile stream times.  24 (default) is
     # fitted on DeepSeek-V3 (I = 2048).  None: 24 x 2048 / I for smaller I (a crossing costs a slab of rows x H, a set
     # of D prologues and a gate / up restart, none of which shrinks with I, while the stream time of a tile is
@@ -144,44 +140,18 @@ class ZMoeConfig:
     # it changes the bits for every I < 2048 and measured +4.5 .. +7.6 % on Qwen3 (I = 1536) at two points.
     SEAM: int | None = 24
     pass_cut: bool = False  # pass-aligned cut of the direct plan (see `pcut`); off by default, in the preset `fast`
-    # Chain seams; off by default.  A tile that is cut between workgroups may keep ONE down projection and
-    # ONE slab: every workgroup computes gate / up and the activation of its own units and publishes h; the tile's
-    # owner (named by the plan) waits for the others' EARLY flags in front of its down projection over all of the
-    # tile's neurons.  It bends "each neuron a complete chain" on such tiles (gate / up on one workgroup, down on the
-    # owner) and puts a flag wait in front of an owner's down projection: that is why it is not the default.
-    # Sorter plan only; the plan kernel decides per TILE (kernel/cut.py: chain seams where its model says the owner
-    # does not have to wait, K seams elsewhere; a K seam is the ordinary cut, where each piece runs its own down
-    # projection into its own slab).  The owner is the LAST rank of the tile.
-    # Liveness: a workgroup sets its early flag behind its first piece (gate / up only) and in front of everything it
-    # could wait for, so the flag depends on nothing but that workgroup being dispatched: the wait graph has depth 1.
-    # With g <= CUS every workgroup is resident.  Above: an owner only waits for LOWER ranks; ranks rise with the
-    # launch id inside an XCD and with the XCD (xcd_rank), so an awaited rank is an earlier launch id of the owner's
-    # XCD or a rank of a lower XCD.  By induction over the XCDs and, inside one, over the launch ids, every worker
-    # finishes its work: a CU is only held for good by a waiting reducer, the reducers of an XCD are its last launch
-    # ids and at most CUS / XCDS of them, so the lowest unfinished worker of an XCD always has a CU.
-    # Measured on the first system, real prefill, of the default: 0.998 at M 512, 0.987 at M 1024, 0.994 at M 2048,
-    # 0.959 at M 4096, 0.974 at M 8192.
-    chain_on: bool = False
     stall: tuple = ()  # debug build (liveness tests): (m, r, us): the ranks = r mod m sleep us microseconds before they work;
     #                    (m, r, us, d): the ranks w with (w // d) mod m = r (d = 32 at g 256: whole XCDs)
-    # Half-precision pair-packed slab; all three OFF by default: the partials are then fp32.  The D
-    # epilogue rounds the fp32 accumulators of two adjacent 16-column blocks to 8 half-precision values and publishes
-    # them with ONE 16 B store per lane; a reducer lane widens one 16 B load back to fp32 for two output quads and sums
-    # in fp32 in the same fixed order.  Halves the slab bytes and the
-    # reducers' loads.  It changes the result: every partial (one per route and writer) is rounded before the sum.
-    #   slab_f16:  IEEE half (11 significant bits for 6.1e-5 <= |partial| <= 65504; below that an absolute step of
-    #              6e-8).  A partial above the range becomes an infinity in the slab.  The reducers check their fp32
-    #              sums: one that is not finite, or a share of y whose largest magnitude is below 2^-10, sets status
-    #              bit 8 and ZMoe.finish() recomputes that call with the fp32-slab build (ZMoe.wide_fallbacks): the
-    #              format's range is never left silently.  Outputs that live outside that window make every call
-    #              a fallback (two launches): do not switch it on for such a layer.  Measured: 100 of the 350 rows of
-    #              the correctness matrix fail with it (docs/07-what-did-not-work.md).
-    #   slab_bf16: bf16 (8 significant bits, the range of fp32; the non-finite check is kept).
-    #   slab_q15:  block floating point: the 8 values of a slot share one 8-bit exponent and keep signed 15-bit
-    #              integers (13 to 14 bits on the largest of the 8, the same absolute step on the others); the whole
-    #              range of fp32, so no window; the non-finite check is kept.  The format of the preset `fast`.
-    slab_f16: bool = False
-    slab_bf16: bool = False
+    # slab_q15 switches the half-precision pair-packed slab on.  It is off by default, and the partials are then fp32.
+    # With it the D epilogue rounds the fp32 accumulators of two adjacent 16-column blocks to 8 half-precision values
+    # and publishes them with ONE 16 B store per lane; a reducer lane widens one 16 B load back to fp32 for two output
+    # quads and sums in fp32 in the same fixed order.  This halves the slab bytes and the reducers' loads.  It changes
+    # the result, because every partial (one per route and writer) is rounded before the sum.
+    # The format is block floating point.  The 8 values of a slot share one 8-bit exponent and keep signed 15-bit
+    # integers (13 to 14 bits on the largest of the 8, the same absolute step on the others), so the format covers the
+    # whole range of fp32.  The reducers check their fp32 sums.  A sum that is not finite sets status 8, and
+    # ZMoe.finish() then recomputes that call with the build of fp32 partials (counted in ZMoe.wide_fallbacks).  It is
+    # the format of the preset `fast`.
     slab_q15: bool = False
     # Register budget of the sweeps: the accumulators' initial zero comes from ONE scalar register (a value the
     # compiler cannot fold) instead of a constant per accumulator.  A constant start value of a loop-carried
@@ -190,7 +160,7 @@ class ZMoeConfig:
     # the VGPRs for good (the "about 25 long-lived per-lane vectors" parked in the 32 free AGPRs, in scratch memory
     # when those run out), and the builds with an optional feature spill.  Same results bit for bit; only the
     # registers and the instructions around the sweeps change.
-    # None (default): on for the builds that need it (chain_on, the half-precision slabs), off otherwise, so that the
+    # None (default): on for the builds that need it (the half-precision slab), off otherwise, so that the
     # instructions of the default build stay as they were.  None is also ON in the MXFP4 build of tile height 64 whose
     # slab stores are paired (slab_blk "pr", the default): without it that build has 4 VGPR spills / 20 B of scratch in
     # the hot loops (stamped: 8 / 36 B), with it none (stamped: none), same bits, held 0.998 / 1.000 / 1.002 of the
@@ -199,11 +169,6 @@ class ZMoeConfig:
     # come with it (GAP reads the field).  zreg=False is the build without it; with slab_blk=False (TAG_VALUES)
     # nothing changes.
     zreg: bool | None = None
-    # Tile heights fitted to the grid on the device (see `fit` below); off by default.  Not with chain_on.  Measured on
-    # the first system, of the default: 0.957 at M 300 real, 0.971 at M 256 uniform, 0.973 / 0.977 at M 2048 / 1024
-    # balanced, 0.991 - 0.996 at M 256, 768 and 1024 real, every other point 0.998 - 1.003; y changes its last bits in
-    # the calls where the default cuts tiles between workgroups and the fit does not.
-    fit_on: bool = False
     # Kernel-argument gaps: an unused 8-byte argument behind every argument of the compute kernel, so that
     # no two argument loads are adjacent and LLVM cannot merge them into one wide scalar register (s_load_dwordx4 /
     # x8 / x16).  A merged register whose arguments die at different places was split by the register allocator with a
@@ -214,9 +179,6 @@ class ZMoeConfig:
     # features of GAP switched on, off for the default build, whose instructions stay as they are (its seven builds
     # pass the detector).
     arg_gap: bool | None = None
-    zpin: bool = False  # debug build: with zreg, the zero from a strictly pinned constant (`sched_sgpr(0)`, the form
-    #                     that faulted at tile height 16 with slab_f16 and arg_gap = False); same results.
-    #                     A build that can fault: run it on a GPU of your own, never on one that others share.
     # Precondition check: the K expert ids of a token must be distinct.  FlyDSL's sorter keeps ONE row per
     # (token, expert): of the routes of a token that name the same expert only the last slot gets a row, the weights
     # of the others were lost and y was wrong with status 0.  With dup_check the plan kernel (the tiny launch behind
@@ -235,31 +197,8 @@ class ZMoeConfig:
     # fill an XCD, every other workgroup exits behind its flag, so every workgroup of every launch gets a CU: no
     # deadline by construction (it assumes launch id -> XCD = id % XCDS, and nothing about the order in which an XCD
     # starts its ids).  It costs the reduction its width (fewer workgroups sum y) and changes the bits of y like
-    # another grid size does.  Not with chain_on (an owner waits while it holds a CU).
+    # another grid size does.
     share_n: int = 1
-    # Equal-TIME shares; all three OFF by default.  Measured at 4,096 balanced tokens on the first system with all
-    # three on: the spread of busy time over the workgroups goes from 6.5 - 11.7 % to 4.1 - 5.6 %, never to 3 %, and
-    # the call is 1.2 - 3.9 % slower (docs/07-what-did-not-work.md).
-    #   bal_on: the plan kernel weights the ideal cut of every rank by the factor of the XCD it runs on (8 words
-    #           of device memory, ZMoe.bal; kernel/cut.py bal_*): rank = launch id (rotated), x_w = C A(w) / A(ge).
-    #           Needs chain_on (a cut that leaves a tile boundary is a chain seam) and replaces the count line (the
-    #           cost line on which every tile has the same length: whole tiles, no seam) and the aligned grid of the
-    #           sorter plan by the cut by work.  With all factors equal it bends nothing more than chain_on does.
-    #           WHERE THE FACTORS COME FROM is what bends the design: written once by the host (a
-    #           table of 8 numbers), or
-    #   bal_fb: every workgroup stores its busy time (kernel entry .. end of its work, one word, plain store) and the
-    #           plan kernel of the NEXT call reduces those words to 8 XCD means and moves the factors (previous-launch
-    #           feedback: state kept between calls).  Without bal_on only the word is stored (to measure its cost).
-    #   bal_col (with bal_on): column seams (kernel/cut.py col_cut).  A cut that lies in the lump of a tile (the part
-    #           of the cost line that is the tile's down projection) splits that projection by OUTPUT COLUMN PASSES:
-    #           the rank in front runs gate / up of the whole tile and the first passes, the rank behind the last k,
-    #           behind the early flag of the rank in front, into the same slab.  The rotation then puts every cut of a
-    #           one-tile-per-rank call into a lump: no gate / up pass is broken.  It bends "each neuron a complete
-    #           chain" further than chain_on: the down projection of ONE neuron is then computed by two workgroups
-    #           (disjoint output columns).
-    bal_on: bool = False
-    bal_fb: bool = False
-    bal_col: bool = False
     # Lock-step row pieces; off by default, part of the preset `fast` in the 64-row build.  Sorter plan only.  On real
     # prefill routing a few experts hold several shares of work each; the cut by work puts K seams into their tiles
     # (every rank of such a tile streams the expert's weights from another unit on and writes its own slab).  With
@@ -273,7 +212,7 @@ class ZMoeConfig:
     # ranks.  The COMPUTE kernel is the default build's, instruction for instruction: a row piece is a tile.  The rule
     # returns the default plan (same tables, same bits of y) wherever a share is above one full tile or below one
     # 16-row block, where the default takes the count line or the aligned grid, and on balanced / uniform routing.
-    # Not with chain_on, fit_on, bal_on (other plan tails).  BM 16 builds have no row pieces (lock_on does nothing).
+    # BM 16 builds have no row pieces (lock_on does nothing).
     lock_on: bool = False
     # Wavefront synchronization fixes (shared GPU).  All True by default; False rebuilds the kernel without the fix
     # at that place (the regression tests need the faulty kernel).
@@ -311,10 +250,13 @@ class ZMoeConfig:
     # workgroup run within a few instructions of each other, so a missing barrier never shows; next to another
     # process's wavefronts on the CU they do not.  The skew makes such a race deterministic on an idle GPU.
     #   Sites: "sr" (in front of the token reads of a token-plan piece); behind every barrier: "p" plan, "s" sweeps,
-    #   "e" epilogue, "g" gate / up -> down, "d" drain, "r" reduction; "k": the end of every K step of an MXFP4
+    #   "g" gate / up -> down, "d" drain, "r" reduction; "k": the end of every K step of an MXFP4
     #   sweep (behind its read-ahead, in front of the wait of lds_sync) and the start of a pass behind its first operand read.
+    #   A site name that the build does not have changes nothing.
     wskew: tuple = ()
-    xdbg: tuple = ()  # debug builds of the sweeps: "w0", "lg" (bf16), "zap", "zapb" (MXFP4); see compile_zmoe
+    xdbg: tuple = ()  # The values select debug builds.  "zap" and "zapb" change the MXFP4 sweeps (chunk_steps in
+    #                   compile_zmoe), and "lnobar" changes the lock sorter (compile_lock_sort).  Any other value is
+    #                   refused.
     #                   Some values leave a wait or a barrier out on purpose, to show that a test can fail.  Such a
     #                   build can return wrong results or fault: never launch it on a GPU that others share.
     # The shadow schedule (docs/03-the-kernel.md): instruction placement in the MXFP4 sweeps, so that what is not an
@@ -329,10 +271,6 @@ class ZMoeConfig:
     #         per MFMA over the slot in front of their use instead of all behind one slot.
     #         Tiles of fewer than 4 row blocks (a slot of fewer than 4 MFMAs does not cover the latency of a read):
     #         one slot earlier, as in zmoe-final.
-    #   "re": (with "rd") the reads go one slot earlier (over the last but one slot of the sub-step) at every tile
-    #         height, so that they are complete at the s_waitcnt lgkmcnt(0) in front of the K-step barrier; sub-step 0
-    #         of the next chunk: two reads behind each of the first MFMAs of the last slot.  Measured slower at
-    #         4,096 balanced tokens (0.917 against 0.910 of zmoe-final, interleaved calls, first system): not in the set.
     #   "sc": scalar / vector bookkeeping in the shadow.  What a K step computes for its loads (the step of the chain
     #         of passes LA ahead, its range masks, the scale fetch mask, the staging mask) is cut into pieces of a few
     #         instructions; one piece is emitted behind each MFMA that is followed directly by another MFMA.  The ring
@@ -360,14 +298,9 @@ class ZMoeConfig:
     # DEFAULT since zmoe-r11: None = the whole set (SHADOW_S1 = st, rd, sc, u2, lw, bw, fl, sp).  shadow=() is the
     # schedule of zmoe-final.
     shadow: tuple | None = None
-    # Debug build: N `s_nop 0` (4 ticks each) behind the K-step barrier of every MXFP4 sweep that has one (the
-    # read-ahead form: two or more fragments per wavefront), i.e. 4 N ticks per K step in which no MFMA is in flight
-    # (the wait and the barrier in front are longer than an MFMA's 16 ticks) and nothing else changes: idle
-    # matrix-unit ticks at a known dose.  0 (default): nothing is emitted.
-    pad: int = 0
-    # The layout of the slab.  False / (): the row-major slab of zmoe-final.  True: the measured set ("sl32", "pr").
-    # A tuple: the features named (ablations).  y is bit-identical with every set: the reducers read the same values
-    # and sum them in the same fixed order.
+    # The layout of the slab.  False / (): the row-major slab of zmoe-final.  True is the measured layout, which has
+    # the two features "sl32" and "pr" below (the property SBF names them).  Any other value is refused.  y is
+    # bit-identical with both layouts: the reducers read the same values and sum them in the same fixed order.
     # What it rests on (measured, thread traces of 4,096 balanced tokens): a slab store of the row-major slab is 16
     # pieces of 64 B, H x 4 = 28,672 B apart, each HALF of a 128 B line: 382 ticks of issue stall per store.  A store
     # of 8 whole lines costs 220-236 ticks (256 CUs storing at once), and a reducer load of 16 half lines costs
@@ -382,14 +315,9 @@ class ZMoeConfig:
     #           1.000 / 0.998, M 64 real decode 0.993 / 0.994.  Pair-packed half slabs: the stores of two adjacent slots
     #           in the same way (no gain measured there: the conversions already pace the stores; q15 + this 1.008 /
     #           0.997 of q15 alone).
-    # Measured slower or without effect, kept as ablations (docs/07-what-did-not-work.md):
-    #   "sl":   records of 64 B, slab[..][16-row block][16-column block][row][16 columns]: one store = one contiguous
-    #           KiB without any lane move, but the reducers read half lines: 4,096 balanced tokens 1.030, with q15
-    #           1.033.
-    #   "sl64": records of 256 B (stores of half lines, as "sl32" without "pr": 1.007 / 1.017).
-    #   "hk":   h scratch K32-group-major, h[K32 group][row][64 B]: the down sweep's operand load of a row block is one
-    #           contiguous KiB instead of 16 pieces of 64 B, I x 2 = 4096 B apart.  h stores 69 -> 29 ticks; on top of
-    #           "pr": 4,096 balanced tokens -0.3 %, M 2048 real +0.6 .. +0.9 %.
+    # Three more layouts were measured slower or without effect and are not in the kernel any more
+    # (docs/07-what-did-not-work.md).  They were row records of 64 B, where a store is one contiguous KiB without any
+    # lane move but the reducers read half lines, row records of 256 B, and an h scratch ordered by K32 group.
     # Measured and removed again: "b2" (the last K step of a D pass behind its loop, half of the stores behind its
     # last MFMAs: they stall at issue there as behind the loop, 1.019), "nts" / "pl" (the paired stores as nt sc1, or
     # plain with one buffer_wbl2 in front of the flag: 0.990 / 0.991 against 0.980).
@@ -438,14 +366,14 @@ class ZMoeConfig:
     # so the argument of the docstring of zmoe.py holds unchanged (the last R launch ids reduce).
     # Epoch: a progress word carries the launch counter above its count, so the op's counter wraps at EMAX (2^24 - 1
     # for H 7168) instead of 2^31 - 1; the wrap clears the flag lines AND the progress lines.
-    # Not built for: chain seams / equal-time shares, fit_on, the half-precision slabs, bal_fb, dump_h.
+    # It is not built for the half-precision slab or for dump_h.
     # MEASURED alone, on the first system: real prefill M 2048 / 4096: -4 to -5 % of the call (flag wait 10 - 13 % of
     # CU-time -> 2 - 3 %); decode: nothing changes; 4,096 balanced tokens: -5 us of the call in steady state
     # (the tail is 15 - 38 us shorter, the last end of work 11 - 31 us later); the criterion written before the build
     # (60 us at that point) is NOT met.
     # DEFAULT since zmoe-r11 (it gains with the slab of row records and the shadow schedule: held on system B):
-    # None = True where the configuration can take it (no chain seams, fit_on, half-precision slab, bal_fb or dump_h,
-    # and the route cache fits in LDS), else False.  frontier=False: the plain reducers of zmoe-final.
+    # None = True where the configuration can take it (no half-precision slab or dump_h, and the route cache fits in
+    # LDS), else False.  frontier=False: the plain reducers of zmoe-final.
     frontier: bool | None = None
     # The plan of a sorter-plan call in ONE launch; on by default since zmoe-r11.  Without it such a call is FlyDSL's
     # sorter (two kernels up to 2048 tokens, four above), the plan tail and the compute kernel: four or six launches,
@@ -473,51 +401,29 @@ class ZMoeConfig:
     # count lines, sc1 stores and sc1 loads.
     # None = True (it applies where `P1` says).  plan_one=False: the launches of zmoe-final.
     plan_one: bool | None = None
-    # The K steps of a NARROW gate / up pass sized by its bytes; off by default.  A K step has a fixed part (0.38 us:
-    # barrier, waits, bookkeeping) that a pass of 1 or 2 units pays 56 times at H 7168 for 2 or 4 fragments per
-    # wavefront.  With kbytes (MXFP4 builds whose ring slot holds 16 fragments: tile heights
-    # 16 and 32; see `KB`) EVERY call sweeps such passes with the wavefronts splitting K, 8 fragments per wavefront:
-    #   1 unit:  the K-split pass of `ksplit` (wavefront v: quarter v of K for the unit's 8 fragments; 14 K steps at H
-    #            7168 instead of 56), for every call, not only for calls of at most CUS units;
-    #   2 units: wavefronts 2 u, 2 u + 1 take the two HALVES of K for the 8 fragments of unit u (28 K steps of 8
-    #            fragments instead of 56 of 4); the two partial sums meet in LDS before the activation, half 0 + half 1.
-    # Wider passes (4, 8 units) are swept as in the default build (a 4-unit pass at 16 fragments per wavefront needs
-    # private operand buffers for two K halves, which the LDS of these builds does not have).  Unlike `ksplit` the
-    # other passes of the call are NOT summed in K quarters: h of a neuron then depends in its last bits on the width
-    # of the pass that computes it, hence on the cut and the grid (y already does).  Same chain per neuron (one
-    # workgroup, one pass); fp32 sums of K in another order: outputs differ from the default build's in the last bits.
-    # kbytes="gate": the same build, but a call takes the K-split passes only when its plan gives a rank at
-    # most two units: T <= 2 ge (units of the call, working ranks: `kb_gate`; arithmetic in the kernel on the two counts
-    # the schedule already has: no table, no host decision).  Every other call runs the gate / up chain of the default
-    # build (its passes, its bits).  kbytes=True keeps its meaning (the split in EVERY call).
-    # kbytes="gate1": only when a rank holds ONE unit, T <= ge (the one-unit K-split pass alone; the two-unit pass is
-    # the default build's).  Held on system B the two-unit split LOSES 2 - 3 % at M 2 on DeepSeek-V3.
-    kbytes: bool | str = False
-    # The weight ring of the NARROW gate / up remainder sweeps deeper (default: see the end of this comment).  A sweep
-    # issues the loads of K step c + LA (and its quarter of operand chunk c + LAX) during step c and waits for step
-    # c + 1 in front of that step's read-ahead: with LA = LAX = 2 a load has ONE K step to return.  A K step of a
-    # 1- / 2- / 4-unit pass of a one-block tile is 8 / 16 / 32 MFMAs per wavefront (64 in an 8-unit pass), shorter than
-    # the round trip (thread trace, M 64 decode: K step 1,336 / 1,604 / 2,329 ticks of which 495 / 378 / 286 at
-    # s_waitcnt vmcnt; round trip of the load a stalled wait releases, p50: 1,576 / 1,672 / 2,370).  With nla the plain
-    # remainder sweeps of 1, 2 and 4 units of one-block tiles (MXFP4; both plans: they share make_phases) take a ring
-    # and chunk buffers of `nla_la` K steps in a private layout inside the build's LDS (slots of the sweep's own 2 n
-    # fragments).  The same loads in the same order of K, the same sums: OUTPUT BITS IDENTICAL.  The 8-unit sweeps, the
-    # K-split ("gk"), K-quarter ("qp") and down sweeps and every sweep of taller tiles are untouched.  True: 6 / 4 / 3
-    # K steps for 1 / 2 / 4 units; a tuple (d1, d2, d4) sets them (2 or less: that sweep as the default build).
-    # nla="gate1": a RUN-TIME choice.  The build holds the default's chain and a second chain whose
+    # nla gives the ONE-unit gate / up remainder sweep a deeper weight ring (the default is at the end of this
+    # comment).  A sweep issues the loads of K step c + LA (and its quarter of operand chunk c + LAX) during step c
+    # and waits for step c + 1 in front of that step's read-ahead: with LA = LAX = 2 a load has ONE K step to return.
+    # A K step of a 1- / 2- / 4-unit pass of a one-block tile is 8 / 16 / 32 MFMAs per wavefront (64 in an 8-unit
+    # pass), shorter than the round trip (thread trace, M 64 decode: K step 1,336 / 1,604 / 2,329 ticks of which
+    # 495 / 378 / 286 at s_waitcnt vmcnt; round trip of the load a stalled wait releases, p50: 1,576 / 1,672 / 2,370).
+    # The deep sweep takes a ring and chunk buffers of `nla_la` K steps in a private layout inside the build's LDS
+    # (slots of the sweep's own two fragments).  The same loads in the same order of K, the same sums: OUTPUT BITS
+    # IDENTICAL.
+    # nla="gate1" is a RUN-TIME choice.  The build holds the default's chain and a second chain whose
     # ONE-unit remainder sweep has the deep ring (6 K steps; 2- and 4-unit sweeps as the default); a call takes the second
-    # one iff every rank holds at most one unit, T <= ge (`kb_gate(T, ge, 1)`: arithmetic on the two counts the schedule
+    # one iff every rank holds at most one unit, T <= ge (`kb_gate(T, ge)`: arithmetic on the two counts the schedule
     # already has; M 1 decode at the rule's grid), where all workgroups run the same narrow pass and the stream is not
-    # full.  Every other call runs the passes of the default build.  Bits identical either way.  Not with ksplit_on /
-    # kbytes.  (As a build-wide flag the deep ring only moves share between ranks at M 4 - 64:
+    # full.  Every other call runs the passes of the default build.  Bits identical either way.  (As a build-wide flag
+    # the deep ring only moved share between ranks at M 4 - 64, and that form is not in the kernel any more:
     # docs/07-what-did-not-work.md.)
     # In front of the deep sweep's first loads the workgroup is drained (s_waitcnt vmcnt(0) + barrier, make_gchain): the
     # deep layout gives bytes of the default ring to other wavefronts, and a sweep of the default layout may have run
     # just before in the same workgroup (the down sweep of an earlier piece of the rank).
     # DEFAULT since zmoe-r13 (M 1 decode 0.957-0.959 of the build without it on systems A and B, nothing elsewhere,
     # the same output bits): None = "gate1" where the configuration can take it (a build with the gated chain: MXFP4
-    # at tile heights 16 and 32; no ksplit_on, no kbytes), else False.  nla=False (TAG_VALUES; () is the same): the
-    # build without it, the ISA of the default before it.
+    # at tile heights 16 and 32), else False.  nla=False (TAG_VALUES; () is the same): the build without it, the ISA
+    # of the default before it.  Any other value is refused.
     nla: bool | tuple | str | None = None
     # The one-unit sweep of the gated chain of nla="gate1" (the gate / up pass of a call of one-unit pieces: M 1
     # decode) is bound by its instructions, not by the bytes (165 per K step on the listing, 75 scalar and 17 register
@@ -537,7 +443,7 @@ class ZMoeConfig:
     # in zmoe-r13b.  Measured with 4 against 0, held, by mean, systems A and B: M 2 decode 0.962-0.969 synchronized
     # and 0.951-0.961 queued, M 3 0.960-0.968 and 0.958-0.961, M 4 0.982-0.987 and 0.981-0.985; no other point slower
     # by more than 0.3 % beyond the run's resolution.
-    # n = 4: in a direct-plan call (decode), a piece of u = 2 or 4
+    # With the chain, in a direct-plan call (decode), a piece of u = 2 or 4
     # units that starts at a multiple of u (the slices of the grid rule: whole 128-wide K steps of the down sweep) takes
     # its ONE gate / up pass and then the chain: the plain "d" K steps of its column passes in a straight line.  A K
     # step's 16 weight fragments and 8 scale dwords are loaded straight into registers (72 VGPRs: the bytes the ring slot
@@ -553,12 +459,8 @@ class ZMoeConfig:
     # piece by arithmetic, a call may mix both.  The same loads, upconverts and MFMAs per accumulator in the same K
     # order and the same slab stores: OUTPUT BITS IDENTICAL.  Only the MXFP4 build of height 16 with the default chain
     # (NLG) has it; every other build ignores the flag (ZMoeConfig.DPU = 0) and is the same ISA.
-    # n = 8: also pieces of 8 units (4 K steps per pass: h of a K step is then loaded again in every pass, one K step
-    # ahead, 32 VGPRs instead of 64; the chains of 2 and 4 units are those of dpu = 4, instruction for instruction).
-    # A value that stays OFF.  Held, by mean, of the build with dpu=4, it gains where its chain runs (M 5 decode
-    # 0.970-0.971, M 8 0.982-0.983) but SLOWS M 1 DECODE, whose calls take none of these chains: 1.0037 synchronized /
-    # 1.0051 queued on system B, 1.0077 / 1.0101 on system A (a second measurement on A: 1.0055 / 1.0108): the
-    # 46,434-line kernel (32,651 with dpu=4) costs the calls of the other chains (docs/07-what-did-not-work.md).
+    # A chain for pieces of 8 units as well (dpu = 8) gained where it ran and slowed M 1 decode, whose calls take none
+    # of these chains.  It is not in the kernel any more (docs/07-what-did-not-work.md), and the value is refused.
     # Debug build `kpass`: a piece that takes the chain writes its units (2 S) into slot 14 of its piece record, which
     # no pass stamps (builds of at most 14 column passes): the kernel's own word that the chain ran, piece by piece (a
     # device test reads it).  Only the debug build has the store.
@@ -570,7 +472,7 @@ class ZMoeConfig:
     # WHAT IT RESOLVES TO, per build (MXFP4 weights; bf16 weights: nothing, no timing exists there):
     #   16 rows   slab_q15 + slab_cs + pass_cut   the build whose calls plan by themselves (the direct plan, M <= 256)
     #   32 rows   slab_q15 + slab_cs              (M 257 - 512 on DeepSeek-V3)
-    #   64 rows   slab_q15 + slab_cs + lock_on    (M 513 - 1024; E <= 256, no other plan tail named)
+    #   64 rows   slab_q15 + slab_cs + lock_on    (M 513 - 1024; E <= 256)
     #   128 rows  slab_q15 + slab_cs              (M >= 1025)
     #   slab_q15  the partials (one per route and writer) are stored as block floating point, half the bytes of fp32,
     #             and widened again by the reducers (see slab_q15 above);
@@ -587,8 +489,8 @@ class ZMoeConfig:
     # Each field is its own.  One the caller NAMES keeps the caller's value: fast=True, slab_q15=False has fp32 partials
     # and the cuts (the exponents go with their format: neither); fast=True, slab_cs=False is the fast build of
     # zmoe-r14 (byte for byte, compute and plan kernels: 7 of 7 builds); fast=True, slab_cs=False, pass_cut=False,
-    # lock_on=False is the build of slab_q15=True.  A build that cannot take a field is built without it (another slab
-    # format or frontier=True named, a debug build with dump_h, an odd number of column blocks per pass).
+    # lock_on=False is the build of slab_q15=True.  A build that cannot take a field is built without it
+    # (frontier=True named, a debug build with dump_h, an odd number of column blocks per pass).
     # THE OP'S LINE.  ZMoeOp(fast=True) runs these builds for the calls of M H > FAST_LINE CUS (FAST_LINE = 736 in
     # kernel/op.py: M >= 27 on DeepSeek-V3) and the build of fast=False below that (M <= 26: the default op's kernel
     # and bits).  The line is fast's own; an op with slab_q15=True named without the flag keeps M H > 512 CUS (M >= 19).
@@ -704,7 +606,7 @@ class ZMoeConfig:
     # sums (slot order): THE BITS OF y ARE THE BASE'S IN EVERY CALL.  Any other call (a grid given by the caller, more
     # tiles than workgroups, the lock rule's line) keeps the sorter's layout and the base's plan, word for word.
     # Builds: the one-launch plan (plan_one), tiles of 2 .. 8 blocks whose cost is near-equal whatever their blocks are
-    # (kernel/cut.py hot_ok: the 32- and 64-row builds of the default model), no chain_on / fit_on / bal_on; every
+    # (kernel/cut.py hot_ok: the 32- and 64-row builds of the default model); every
     # other build is the build without the field.  The compute kernel is not touched: instruction for instruction the
     # base's.  A plan made again by the sorter's kernels (after a flag-wait deadline of the one-launch plan) has the
     # sorter's layout: slower, same bits.
@@ -821,7 +723,7 @@ class ZMoeConfig:
             return ()
         on = []
         named = self.__dict__.get("_named", ())
-        if not (self.slab_f16 or self.slab_bf16 or self.frontier) and all(self.nbd(n) % 2 == 0 for n in range(1, self.nm + 1)):
+        if not self.frontier and all(self.nbd(n) % 2 == 0 for n in range(1, self.nm + 1)):
             on.append("slab_q15")
             # slab_cs, the channel exponents of the q15 slab (in the preset since zmoe-r14b),
             # goes with the format it belongs to: on wherever the preset switches slab_q15 on, and where the caller named
@@ -832,7 +734,7 @@ class ZMoeConfig:
                 on.append("slab_cs")
         if self.BM == 16 and self.direct:  # the 16-row build, whose calls plan by themselves: the pass-aligned cut of the direct plan
             on.append("pass_cut")
-        if self.BM == 64 and self.E <= 256 and not (self.chain_on or self.fit_on or self.bal_on):  # the 64-row build: lock-step row pieces
+        if self.BM == 64 and self.E <= 256:  # the 64-row build: lock-step row pieces
             on.append("lock_on")
         return tuple(f for f in on if f not in named)
 
@@ -850,10 +752,8 @@ class ZMoeConfig:
         if not self.backoff_ms >= 0:  # (time.sleep would raise inside finish(), after the status word was cleared)
             raise ValueError(f"backoff_ms = {self.backoff_ms}: the bound of the wait before a deadline relaunch must be >= 0 (ms)")
         assert self.w_dtype in ("bf16", "fp4"), self.w_dtype
-        assert all(f in ("sl", "sl32", "sl64", "pr", "hk") for f in self.SBF) and sum(f in self.SBF for f in ("sl", "sl32", "sl64")) <= 1, f"slab_blk = {self.slab_blk}"
+        assert self.slab_blk is True or not self.slab_blk, f"slab_blk = {self.slab_blk!r}: True (row records of 128 B, paired stores), False or () (the row-major slab), or None (True where a slab row holds whole records)"
         assert not self.slab_rq or (self.H * (2 if self.slab_half else 4)) % (self.slab_rq * 16) == 0, f"H = {self.H}: a slab row must hold whole records of {self.slab_rq * 16} B"
-        assert "pr" not in self.SBF or "sl32" in self.SBF, "slab_blk 'pr' pairs the stores of 128 B row records ('sl32')"
-        assert "hk" not in self.SBF or 0x70000000 // (self.I * 2) * 64 >= self.h_bytes, f"I = {self.I}: the padding row of the K32-major h scratch must lie behind the scratch"
         if self.SEAM is None:
             object.__setattr__(self, "SEAM", max(24, 24 * 2048 // self.I))
         bms = (16, 32, 64, 128, 256) if self.fp4 else (16, 32, 64)
@@ -863,55 +763,49 @@ class ZMoeConfig:
         assert self.H % self.KS == 0 and self.I % self.KS == 0, f"H = {self.H}, I = {self.I}: {self.w_dtype} weights need multiples of {self.KS}"
         assert self.act in ("silu", "mul"), self.act
         assert not (self.ktime and self.dump_h), "one debug buffer: ktime and dump_h are separate builds"
-        assert not self.kpass or (self.ktime and not self.chain_on and all(self.ncp(n) <= 15 for n in range(1, self.nm + 1))), "kpass: a ktime build, no chain seams, at most 15 down passes"
+        assert not self.kpass or (self.ktime and all(self.ncp(n) <= 15 for n in range(1, self.nm + 1))), "kpass: a ktime build, at most 15 down passes"
         if self.frontier is None:  # default-on where the configuration can take it (the two assertions below)
-            object.__setattr__(self, "frontier", not (self.chain_on or self.fit_on or self.slab_half or self.bal_fb or self.dump_h)
+            object.__setattr__(self, "frontier", not (self.slab_half or self.dump_h)
                                and 1 <= self.K <= 128 and self.lds_bytes >= FR_CACHE + self.NRB * self.K * FR_ENT)
-        assert not self.frontier or not (self.chain_on or self.fit_on or self.slab_half or self.bal_fb or self.dump_h), "frontier: not with chain seams, fit_on, a half-precision slab, bal_fb or dump_h"
+        assert not self.frontier or not (self.slab_half or self.dump_h), "frontier: not with a half-precision slab or dump_h"
         assert not self.frontier or (self.K <= 128 and self.lds_bytes >= FR_CACHE + self.NRB * self.K * FR_ENT), "frontier: the route cache of a block of rows lies in LDS"
         if self.nla is None:  # default-on where the configuration can take it: the build has the gated chain
-            object.__setattr__(self, "nla", "gate1")  # (make_phases: NLG, the (8, 4, 2, 1) passes) and neither K split
-            if self.ksplit_on or self.kbytes or not self.nla_la(1, 1, True) or self.g_slots(1) != (8, 4, 2, 1):
+            object.__setattr__(self, "nla", "gate1")  # (make_phases: NLG, the (8, 4, 2, 1) passes)
+            if not self.nla_la(1, 1, True) or self.g_slots(1) != (8, 4, 2, 1):
                 object.__setattr__(self, "nla", False)
+        assert self.nla == "gate1" or not self.nla, f"nla = {self.nla!r}: 'gate1', False or () (the build without it), or None ('gate1' where the build has the gated chain)"
         # g1x and dp1 are default-on (since zmoe-r13b) where the configuration can take them = the build has the
         # gated chain (NLG; resolved behind nla).  False for both is the kernel of zmoe-r13.
         if self.g1x is None:
             object.__setattr__(self, "g1x", False)  # (NLG reads nla_la, which reads g1x: a value first)
             object.__setattr__(self, "g1x", bool(self.NLG))
         if self.dp1 is None:
-            object.__setattr__(self, "dp1", bool(self.NLG and self.pack and not self.chain_on))
+            object.__setattr__(self, "dp1", bool(self.NLG and self.pack))
         # dpu is default-on (since zmoe-r13c) where the build can take the chain (DPU: resolved behind nla and g1x,
         # which NLG reads).  dpu=0 is the kernel of zmoe-r13b.
         if self.dpu is None:
             object.__setattr__(self, "dpu", 4)  # (DPU reads dpu: a value first)
             object.__setattr__(self, "dpu", 4 if self.DPU else 0)
-        assert self.dpu in (0, 4, 8) and not isinstance(self.dpu, bool), f"dpu = {self.dpu}: 0 (off), 4 or 8 (units of the largest piece that takes the chain; None: 4 where the build has the chain)"
+        assert self.dpu in (0, 4) and not isinstance(self.dpu, bool), f"dpu = {self.dpu}: 0 (off) or 4 (units of the largest piece that takes the chain; None: 4 where the build has the chain)"
         # hot_even is default-on (since zmoe-r14) where the build can take it: HOT (the one-launch plan, resolved
-        # above; tiles of 2 .. 8 blocks; no other plan tail) and kernel/cut.py hot_ok of the default cost model
+        # above; tiles of 2 .. 8 blocks) and kernel/cut.py hot_ok of the default cost model
         # (tiles of near-equal cost whatever their blocks: the 32- and 64-row builds).  Elsewhere False: the field then
         # says what the build is.  hot_even=False is the kernel of zmoe-r13c.
         if self.hot_even is None:
             object.__setattr__(self, "hot_even", True)  # (HOT reads hot_even: a value first)
             object.__setattr__(self, "hot_even", bool(self.HOT and ZC.hot_ok(self.nm, self.U, ZC.model(self.H, self.bpe, self.nm))))
         assert self.hot_even in (False, True), f"hot_even = {self.hot_even}: True, False, or None (on where the build can take it)"
-        assert not self.dp1 or self.NLG, "dp1 needs the gated chain (nla='gate1' in an MXFP4 build of tile height 16 or 32, no K-split lever): its form for a build without that chain is not built"
-        assert not self.chain_on or self.U < 256, "chain seams: an owner polls the ranks of its tile with a lane each"
-        assert not (self.fit_on and self.chain_on), "fit_on and chain_on are exclusive for now: the fit plan tail (sub-tiles) makes no chain cuts"
-        assert not self.bal_on or (self.chain_on and self.XCDS == 8), "bal_on needs chain_on (and the 8 XCDs its closed form is written for)"
-        assert not self.bal_col or self.bal_on, "bal_col is a variant of bal_on"
+        assert not self.dp1 or self.NLG, "dp1 needs the gated chain (nla='gate1' in an MXFP4 build of tile height 16 or 32): its form for a build without that chain is not built"
         assert not self.stall or (len(self.stall) in (3, 4) and self.stall[0] >= 1 and (len(self.stall) == 3 or self.stall[3] >= 1)), "stall = (m, r, us[, d])"
         assert not self.wskew or (len(self.wskew) == 3 and 0 <= self.wskew[0] < 16), "wskew = (wavefront mask, us, sites)"
-        assert self.pad == 0 or (self.fp4 and 0 < self.pad <= 4096), "pad: a debug build of the MXFP4 sweeps"
-        assert set(self.shadow) <= {"st", "rd", "re", "sc", "u2", "bw", "sp", "fl", "lw"}, f"shadow = {self.shadow}: unknown feature"
+        assert set(self.xdbg) <= {"zap", "zapb", "lnobar"}, f"xdbg = {self.xdbg!r}: a tuple of 'zap', 'zapb' (the MXFP4 sweeps) and 'lnobar' (the lock sorter)"
+        assert set(self.shadow) <= {"st", "rd", "sc", "u2", "bw", "sp", "fl", "lw"}, f"shadow = {self.shadow}: unknown feature"
         assert not (set(self.shadow) & {"bw", "sp", "fl", "lw"}) or "u2" in self.shadow, "shadow: bw, sp, fl, lw are variants of u2"
         assert "u2" not in self.shadow or {"st", "rd", "sc"} <= set(self.shadow), "shadow: u2 needs st, rd, sc"
         assert 1 <= self.share_n <= self.CUS // self.XCDS // 2, f"share_n = {self.share_n}: 1 .. {self.CUS // self.XCDS // 2}"
-        assert self.share_n == 1 or not self.chain_on, "share_n > 1 and chain_on: a chain owner waits while it holds a CU"
         assert self.NFC >= 2, f"BM = {self.BM}: the chunk buffers leave no room for the weight ring in {LDS_LIMIT} B of LDS"
         assert self.w1_bytes < 2**31 and self.w2_bytes < 2**31, "per-expert weights must be < 2 GiB"
         assert 1 <= self.K < 128, f"K = {self.K}: route slot is 7 bits of sorted_ids"
-        assert self.slab_f16 + self.slab_bf16 + self.slab_q15 <= 1, "slab_f16, slab_bf16 and slab_q15 are formats of the same slab: pick one"
-        assert not self.lock_on or not (self.chain_on or self.fit_on or self.bal_on), "lock_on: not with chain_on, fit_on or bal_on (their plan tails make other tables)"
         assert not self.lock_on or (self.E <= 256 and self.BM <= 256), "lock_on: the lock sorter has a lane per expert and per row of a tile"
         if self.slab_half:
             assert not self.dump_h and all(self.nbd(n) % 2 == 0 for n in range(1, self.nm + 1)), (
@@ -929,7 +823,7 @@ class ZMoeConfig:
     U = property(lambda s: s.I // C)  # units per tile
     fp4 = property(lambda s: s.w_dtype == "fp4")
     LOCK = property(lambda s: s.lock_on and s.nm >= 2)  # row pieces need tiles of at least two 16-row blocks
-    HOT = property(lambda s: s.hot_even and 2 <= s.nm <= 8 and s.P1 and not (s.chain_on or s.fit_on or s.bal_on))  # hot_even: a build that can take it (and kernel/cut.py hot_ok of its cost model)
+    HOT = property(lambda s: s.hot_even and 2 <= s.nm <= 8 and s.P1)  # hot_even: a build that can take it (and kernel/cut.py hot_ok of its cost model)
     bpe = property(lambda s: 0.53125 if s.fp4 else 2.0)  # bytes per weight element (MXFP4: a nibble and 1 / 32 of a scale byte)
     KS = property(lambda s: 128 if s.fp4 else 32)  # K per 16 B weight load = SUB MFMA K32 sub-steps
     SUB = property(lambda s: s.KS // 32)
@@ -943,40 +837,24 @@ class ZMoeConfig:
     # fragments per ring slot: what fits the LDS next to the chunk buffers (4 wavefronts x LA slots)
     NFC = property(lambda s: max([n for n in range(2, 17, 2) if LAX * s.XB + s.LA * 4 * s._slot(n) <= LDS_LIMIT], default=0))
 
-    def lay(self, nme):
-        """LDS layout of the sweeps of a tile with nme real 16-row blocks -> (bytes of an operand chunk buffer,
-        fragments per ring slot).  Without `fit`: the build's (XB, NFC) for every tile.  With it a build has TWO
-        layouts: its own for the tiles of more than half its height, and for the shorter ones that of the smallest
-        build height >= 32 and >= half the build's that holds the tile (BM 64 build: tiles of up to 32 rows as the BM 32
-        build sweeps them, 16 fragments per slot; BM 128 build: tiles of up to 64 rows as the BM 64 build, 14
-        fragments; its own tiles have 10).  Two, not one per height: every layout adds per-lane constants that stay
-        in registers through the whole work loop, and with three the BM 128 build spills."""
-        if not self.fit:  # (also the BM 16 build of an op with fit_on: one height, the plain build)
-            return self.XB, self.NFC
-        n2 = max(2, self.nm // 2, 1 << (nme - 1).bit_length())
-        return n2 * 4096, max(n for n in range(2, 17, 2) if LAX * n2 * 4096 + self.LA * 4 * self._slot(n) <= LDS_LIMIT)
-
     def nla_la(self, n, nme, gate=False):
-        """cfg.nla: K steps of look-ahead (= ring slots = chunk buffers) of the plain gate / up remainder sweep of n units
-        of a tile with nme real 16-row blocks; 0: the build's (LA, LAX).  The deepest ring up to the wanted depth that
-        fits the build's LDS with slots of the sweep's 2 n fragments and keeps every wait count inside vmcnt's 6 bits.
-        nla="gate1": 0 for the sweeps of the default chain; `gate`: the one-unit sweep of the gated chain."""
-        if self.nla == "gate1" and not (gate and n == 1):
+        """K steps of look-ahead (ring slots and chunk buffers) of the gate / up remainder sweep of n units of a tile with
+        nme real 16-row blocks.  0 stands for the build's own (LA, LAX).  Only the one-unit sweep of the gated chain of
+        nla="gate1" (`gate`) has a deeper ring.  It is the deepest one up to the wanted depth that fits the build's LDS
+        with slots of the sweep's two fragments and keeps every wait count inside the 6 bits of vmcnt."""
+        if self.nla != "gate1" or not (gate and n == 1):
             return 0
-        if not self.nla or not self.fp4 or nme != 1 or n not in (1, 2, 4) or n not in self.g_slots(nme)[1:]:
+        if not self.fp4 or nme != 1 or n not in self.g_slots(nme)[1:]:
             return 0
-        want = dict(zip((1, 2, 4), self.nla if isinstance(self.nla, tuple) else (6, 4, 3)))[n]
-        if self.g1x and gate and n == 1 and self.nla == "gate1":  # g1x: the ring of the 4-step loop (its rotation: the identity)
-            want = 4
-        xb = self.lay(nme)[0]
-        fit = [d for d in range(3, want + 1) if d * (xb + 4 * self._slot(2 * n)) <= self.lds_bytes and (d - 1) * (2 * n + 2) + n <= 63]
+        want = 4 if self.g1x else 6  # g1x: the ring of the 4-step loop (its rotation: the identity)
+        fit = [d for d in range(3, want + 1) if d * (self.XB + 4 * self._slot(2 * n)) <= self.lds_bytes and (d - 1) * (2 * n + 2) + n <= 63]
         return fit[-1] if fit else 0
 
     def _slot(self, nf):
         return nf * 1024 + (-(-nf // 8) * 1024 if self.fp4 else 0)
 
     LCTL = 0  # the poll word of the flag wait (in the first chunk buffer: no sweep is running then)
-    lds_bytes = property(lambda s: max([LAX * s.XB + s.LA * 4 * s.SLOT] + [LAX * xb + s.LA * 4 * s._slot(nf) for xb, nf in (s.lay(n) for n in range(1, s.nm + 1))]))
+    lds_bytes = property(lambda s: LAX * s.XB + s.LA * 4 * s.SLOT)
     h_bytes = property(lambda s: s.BM * s.I * 2)  # h scratch of one workgroup
     w1_bytes = property(lambda s: 2 * s.I * s.H // 2 if s.fp4 else 2 * s.I * s.H * 2)  # per expert
     w2_bytes = property(lambda s: s.H * s.I // 2 if s.fp4 else s.H * s.I * 2)
@@ -984,18 +862,16 @@ class ZMoeConfig:
     SCK2 = property(lambda s: (s.I + 255) // 256)
     s1_bytes = property(lambda s: (2 * s.I // 32) * s.SCK1 * 256)  # per expert
     s2_bytes = property(lambda s: (s.H // 32) * s.SCK2 * 256)
-    slab_half = property(lambda s: "f16" if s.slab_f16 else "bf16" if s.slab_bf16 else "q15" if s.slab_q15 else None)  # None: fp32 partials
+    slab_half = property(lambda s: "q15" if s.slab_q15 else None)  # None: fp32 partials
     CS = property(lambda s: bool(s.slab_cs and s.slab_q15 and s.fp4))  # slab_cs: channel scales: in a q15 build with MXFP4 weights only (True, 2, 3: the same kernel)
     cs_bytes = property(lambda s: CS_HDR + 4 * s.H + 4 * s.E * s.H)  # ... its tables (cs_tables): header, the layer's factors, the experts' own
     slab_bytes = property(lambda s: s.BM * s.H * (2 if s.slab_half else 4))
-    SBF = property(lambda s: ("sl32", "pr") if s.slab_blk is True else tuple(s.slab_blk or ()))  # features of slab_blk
+    SBF = property(lambda s: ("sl32", "pr") if s.slab_blk is True else ())  # features of slab_blk
     # block-contiguous slab: 16 B units (fp32: a quad of columns; half-precision: a slot) per row record; 0: row-major
-    slab_rq = property(lambda s: 4 if "sl" in s.SBF else 8 if "sl32" in s.SBF else 16 if "sl64" in s.SBF else 0)
-    ZR = property(lambda s: (s.chain_on or s.slab_half is not None or (s.fp4 and s.BM == 64 and "pr" in s.SBF)) if s.zreg is None else bool(s.zreg))
-    # the duplicate check is in force: not in a bal_on build, whose plan kernel is another one (a bal_on build keeps
-    # the precondition: the K expert ids of a token must be distinct)
-    DUP = property(lambda s: s.dup_check and not s.bal_on)
-    GAP = property(lambda s: (s.ksplit_on or s.chain_on or s.slab_half is not None or s.fit_on or s.pass_cut or bool(s.zreg) or s.KB) if s.arg_gap is None else bool(s.arg_gap))
+    slab_rq = property(lambda s: 8 if "sl32" in s.SBF else 0)
+    ZR = property(lambda s: (s.slab_half is not None or (s.fp4 and s.BM == 64 and "pr" in s.SBF)) if s.zreg is None else bool(s.zreg))
+    DUP = property(lambda s: s.dup_check)  # The duplicate check is in force.
+    GAP = property(lambda s: (s.slab_half is not None or s.pass_cut or bool(s.zreg)) if s.arg_gap is None else bool(s.arg_gap))
     # the one-launch plan is built (plan_one, and a build it applies to: see the field).
     # plan_one AND lock_on: ONE launch with the lock rule inside (zmoe_plan1 of a LOCK build runs compile_lock_sort's
     # rule from the counts it has behind its flag wait and lays the lock line: same buffers as the lock sorter + lock
@@ -1015,27 +891,11 @@ class ZMoeConfig:
     # the "dp" D sweep (one-unit pieces of one-row tiles, MXFP4) needs PACK_BYTES of LDS behind the ring
     pack = property(lambda s: s.fp4 and not s.dump_h and s.lds_bytes + (PLAN_BYTES if s.direct1 else 0) + PACK_BYTES <= LDS_LIMIT)
 
-    # K split of a ONE-UNIT gate / up pass over the four wavefronts (MXFP4, tiles with one real row block):
-    # wavefront v sweeps the quarter v of K for all 64 neurons (8 fragments, H / 512 K steps) instead of all of K for
-    # its own 16 neurons (2 fragments, H / 128 steps); the four partial sums meet in LDS before the activation.  A
-    # narrow K step is bound by its fixed part (measured 0.38 us + 0.07 us per fragment), not by its bytes.  Needs
-    # the free half of a 16-fragment ring slot (private operand buffers, exchange cells) and whole 128-wide K steps.
-    # Used by calls with no more units than CUs (every piece of the rule's grid is then one unit: M = 1).
-    # OFF by default (ZMoeConfig.ksplit_on): the four partial sums of a neuron's gate . x and up . x are added BEFORE the
-    # activation, inside the neuron's chain (one workgroup, one pass); whether that is still "each neuron a complete
-    # chain" depends on how the rule is read.  It also changes the last bits of h for the calls that take it.
-    # Measured at M 1 on the first system: the gate / up pass 29.2 -> 20.4-21.4 us.
-    ksplit = property(lambda s: s.ksplit_on and s.fp4 and s.NFC >= 16 and s.H % 512 == 0 and s.H >= 1024)
-    # cfg.kbytes applies to this build (the same conditions; H a multiple of 512 also gives whole K steps per half)
-    KB = property(lambda s: bool(s.kbytes) and s.fp4 and s.NFC >= 16 and s.H % 512 == 0 and s.H >= 1024)
-    # kbytes="gate" in a build whose one-row-block phase has the K-split passes: the split is decided per call (`kb_gate`)
-    KBG = property(lambda s: s.KB and s.kbytes in ("gate", "gate1") and s.g_slots(1) == (8, 4, 2, 1))
-    KBN = property(lambda s: 1 if s.kbytes == "gate1" else 2)  # units a rank may hold for the gate to take the split
     # cfg.dpu in a build that has its chain (the field): units of the largest piece that takes it; 0: the flag changes nothing
-    DPU = property(lambda s: s.dpu if (s.dpu and s.fp4 and s.BM == 16 and s.NLG and s.direct and not s.chain_on and not s.fit_on and not s.dump_h
-                                       and s.g_slots(1) == (8, 4, 2, 1) and s.nbd(1) % 2 == 0 and "fw_post" not in s.xdbg) else 0)
-    # nla="gate1" in a build that has the deep one-unit sweep and no K split: the chain is chosen per call (`kb_gate`, n = 1)
-    NLG = property(lambda s: s.nla == "gate1" and not s.ksplit and not s.KB and s.nla_la(1, 1, True) > 0)
+    DPU = property(lambda s: s.dpu if (s.dpu and s.fp4 and s.BM == 16 and s.NLG and s.direct and not s.dump_h
+                                       and s.g_slots(1) == (8, 4, 2, 1) and s.nbd(1) % 2 == 0) else 0)
+    # nla="gate1" in a build that has the deep one-unit sweep: the chain is chosen per call (`kb_gate`)
+    NLG = property(lambda s: s.nla == "gate1" and s.nla_la(1, 1, True) > 0)
 
     # Pass-aligned cut (direct plan, no more tiles than workgroups, the grid rule does not align: 129 .. 153
     # tiles on 256 CUs, decode around M 64 on DeepSeek-V3).  The equal-unit cut w T // ge gives shares of T / ge
@@ -1047,21 +907,6 @@ class ZMoeConfig:
     # it bends no design rule.  Part of the preset `fast`.
     pcut = property(lambda s: (s.g_slots(1)[1] if len(s.g_slots(1)) > 1 else s.g_slots(1)[0]) if s.pass_cut and s.direct else 0)
 
-    # Tile height fitted to the grid, on the device.  The best height is the smallest whose tiles fit a
-    # grid of one workgroup per tile (one tile more and every workgroup crosses a tile boundary), and only the
-    # routing tells which that is.  With `fit` a build of height BM runs tiles of 16, 32, .. BM rows:
-    #   - a tile of up to half the build's height is swept with the LDS layout (ring, passes) of the build of half
-    #     that height (`lay`), so a short tile costs in a tall build about what it costs in a short one;
-    #   - token plan (M <= 256): every expert in 16-row tiles when those fit the launch grid, else in BM-row tiles:
-    #     two tile counts from the experts' row counts in the prefix sum the plan does anyway, one compare;
-    #   - sorter plan: the sorter lays BM-row tiles; the plan tail counts the sub-tiles of 16, 32, .. rows they
-    #     split into (from the real 16-row blocks of every tile, one prefix sum), takes the smallest height whose
-    #     count fits the grid (else BM) and makes the cut table over those sub-tiles; slabs and h scratch slots of
-    #     sub-tiles have the stride of their height.
-    # No search, no table of shapes, no host input, nothing kept between calls.  OFF by default; not with chain_on.
-    fit = property(lambda s: s.fit_on and s.nm >= 2 and not s.dump_h)
-    LVT = property(lambda s: s.nm.bit_length() - 1)  # tile heights of a fit build: 16 << level, level 0 .. LVT
-
     def direct_ok(self, M):
         """The direct plan the kernel can use for M tokens: 0 none (sorter), 1 route plan, 2 token plan."""
         return 1 if self._direct[0] and M <= self.BM and M * self.K <= 256 else 2 if self._direct[1] and M <= DMAX else 0
@@ -1069,7 +914,7 @@ class ZMoeConfig:
     def g_slots(self, nme):
         """Units per gate/up pass for a tile with nme real 16-row blocks: full passes of the first size (as many
         as the ring and the accumulators hold), then the binary remainder."""
-        top = max(1, min(self.lay(nme)[1] // 2, self.NACC // (2 * nme)))
+        top = max(1, min(self.NFC // 2, self.NACC // (2 * nme)))
         top -= top % 2 if top > 1 else 0
         return (top,) + tuple(n for n in (4, 2, 1) if n < top)
 
@@ -1079,7 +924,7 @@ class ZMoeConfig:
 
     def nbd(self, nme):
         """16-column blocks a wavefront sweeps per D column pass."""
-        return next(n for n in (16, 14, 12, 10, 8, 6, 4, 2, 1) if n <= self.lay(nme)[1] and n * nme <= self.NACC and self.H % (64 * n) == 0)
+        return next(n for n in (16, 14, 12, 10, 8, 6, 4, 2, 1) if n <= self.NFC and n * nme <= self.NACC and self.H % (64 * n) == 0)
 
 
 # --------------------------------------------------------------------------------------------- the schedule
@@ -1094,36 +939,13 @@ def unit_range(w, T_, ge):
     return w * T_ // ge, (w + 1) * T_ // ge
 
 
-def kb_gate(T_, ge, n=2):
-    """ZMoeConfig.kbytes = "gate" (n = 2) / "gate1" (n = 1): the call takes the K-split passes iff its T_ units on ge
-    working ranks leave a rank at most n units (the equal-unit cut, the grid rule's slices and the pass-aligned cut
-    give every rank at most ceil(T_ / ge)).  Device code (DSL values) and host mirror (Python ints)."""
-    return T_ <= (ge + ge if n == 2 else ge)
+def kb_gate(T_, ge):
+    """The gate of a call for the gated chain (ZMoeConfig.nla = "gate1").  The call takes that chain iff its T_ units on
+    ge working ranks leave every rank at most one unit (the equal-unit cut, the grid rule's slices and the pass-aligned
+    cut give every rank at most ceil(T_ / ge)).  Device code (DSL values) and host mirror (Python ints)."""
+    return T_ <= ge
 
 
 def writers(tile, U, T_, ge):
     """First and last rank that own a unit of the tile."""
     return ((tile * U + 1) * ge - 1) // T_, ((tile + 1) * U * ge - 1) // T_
-
-
-def fit_low_model(cfg, model):
-    """cfg.fit: the cost model of sub-tiles shorter than the build's height = `model` with the unit cost of the builds
-    up to BM 64 (kernel/cut.py model(): the per-unit cost belongs to the layout the tile is swept with)."""
-    return model if cfg.nm < 8 else model.but(v=ZC.model(cfg.H, cfg.bpe, 4).v, name=model.name + "/low")
-
-
-def fit_split(n16, nm, g):
-    """Host mirror of the plan tail with ZMoeConfig.fit: real 16-row blocks of the sorter's tiles -> (level,
-    real 16-row blocks of the sub-tiles of 16 << level rows): the smallest level whose sub-tiles fit a grid of g,
-    else the sorter's tiles."""
-    lvt = nm.bit_length() - 1
-    lv = next((l for l in range(lvt) if sum((n + (1 << l) - 1) >> l for n in n16) <= g), lvt)
-    hb = 1 << lv
-    return lv, [min(hb, n - j) for n in n16 for j in range(0, n, hb)]
-
-
-def fit_tiles(cnt, BM, g):
-    """Host mirror of the token plan with ZMoeConfig.fit: rows per expert -> [(expert, rows of the tile)]
-    in the kernel's tile order: 16-row tiles when they fit a grid of g, else BM-row tiles."""
-    h = 16 if sum((c + 15) // 16 for c in cnt) <= g else BM
-    return [(e, min(h, c - r)) for e, c in enumerate(cnt) for r in range(0, c, h)]

@@ -68,8 +68,8 @@ class MoEFFN(torch.nn.Module):
     alloc: a callable nbytes -> uint8 tensor on the GPU. The kernel then keeps all its work
     buffers in one arena obtained from it, so the caller decides where they lie.
 
-    config: fields of the kernel's `ZMoeConfig`, passed on as they are. These are the switches
-    of the experiments (docs/07-what-did-not-work.md) and not a stable interface.
+    config: fields of the kernel's `ZMoeConfig`, passed on as they are. They select variants and
+    debug builds of the kernel and are not a stable interface.
 
     A module made by this constructor holds zeros; `load_state_dict` fills it. `from_weights` and
     `from_packed_mxfp4` take tensors that exist.

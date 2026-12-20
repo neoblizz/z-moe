@@ -144,7 +144,6 @@ def test_named_field_wins():
         assert dataclasses.replace(none, fast=False) == Z.ZMoeConfig(fast=False, **kw)
     kw = dict(S, BM=64, w_dtype="fp4")
     assert Z.ZMoeConfig(fast=True, slab_q15=False, **kw).slab_half is None and Z.ZMoeConfig(fast=True, slab_q15=False, **kw).slab_bytes == 64 * 7168 * 4
-    assert Z.ZMoeConfig(fast=True, slab_f16=True, **kw).slab_half == "f16" and Z.ZMoeConfig(fast=True, slab_bf16=True, **kw).slab_half == "bf16"  # another format named
     fr = Z.ZMoeConfig(fast=True, frontier=True, **kw)  # the frontier named: it has no half-size slab
     assert fr.frontier is True and fr.slab_half is None and Z.ZMoeConfig(fast=True, frontier=False, **kw).slab_half == "q15"
     assert levers(Z.ZMoeConfig(fast=True, dump_h=True, **dict(kw, BM=16))) == ()  # a debug build that cannot take them
@@ -162,10 +161,10 @@ def test_preset_never_refuses_a_build():
     accepts without the flag it accepts with it; one it refuses, it refuses with the same message; bf16 weights
     never change.  (The preset drops what a build cannot take instead of meeting an assertion of __post_init__.)"""
     shapes = [S, dict(S, I=256), dict(S, E=384), dict(H=256, I=512, E=128, K=8), dict(H=1536, I=384, E=16, K=4), dict(H=256, I=2048, E=8, K=2), dict(H=512, I=1024, E=160, K=4), dict(H=4096, I=1536, E=128, K=8)]
-    extras = [dict(), dict(chain_on=True), dict(fit_on=True), dict(ksplit_on=True), dict(pass_cut=True), dict(lock_on=True), dict(kbytes="gate1"), dict(share_n=2), dict(dump_h=True), dict(ktime=True),
-              dict(frontier=True), dict(frontier=False), dict(slab_blk=False), dict(slab_blk=("sl",)), dict(slab_blk=("sl64",)), dict(slab_blk=("sl32", "pr", "hk")), dict(Z.TAG_VALUES), dict(chain_on=True, bal_on=True),
-              dict(chain_on=True, bal_on=True, bal_fb=True), dict(slab_f16=True), dict(slab_bf16=True), dict(slab_q15=True), dict(slab_q15=False), dict(zreg=False), dict(SEAM=None), dict(dup_check=False),
-              dict(plan_one=False), dict(nla=False), dict(dpu=0), dict(dpu=8), dict(g1x=False, dp1=False), dict(ktime=True, kpass=True), dict(pad=8), dict(lds_sync=False), dict(arg_gap=False)]  # fmt: skip
+    extras = [dict(), dict(pass_cut=True), dict(lock_on=True), dict(share_n=2), dict(dump_h=True), dict(ktime=True),
+              dict(frontier=True), dict(frontier=False), dict(slab_blk=False), dict(Z.TAG_VALUES),
+              dict(slab_q15=True), dict(slab_q15=False), dict(zreg=False), dict(SEAM=None), dict(dup_check=False),
+              dict(plan_one=False), dict(nla=False), dict(dpu=0), dict(g1x=False, dp1=False), dict(ktime=True, kpass=True), dict(lds_sync=False), dict(arg_gap=False)]  # fmt: skip
     n = took = 0
     for sh in shapes:
         for ex in extras:
@@ -183,7 +182,11 @@ def test_preset_never_refuses_a_build():
                     took += f.slab_q15 and not a.slab_q15
                     assert dt == "fp4" or dataclasses.replace(f, fast=False) == a, kw
                     assert set(levers(f)) - set(levers(a)) <= set(PRESET.get((dt, bm), ())), kw
-    assert n > 1500 and took > 600, (n, took)
+    # The lists give 1,225 accepted configurations, and in 572 of them the preset adds the q15 slab.  The thresholds
+    # keep the margins of the longer lists that the test had before the experiment flags were removed.  Those lists
+    # gave 1,929 and 924, and the thresholds were 1,500 and 600.  The same shares of today's counts, rounded up, are
+    # 1,225 x 1,500 / 1,929 = 953 and 572 x 600 / 924 = 372.
+    assert n > 953 and took > 372, (n, took)
 
 
 def test_op_resolves_the_flag_per_call():
@@ -210,8 +213,6 @@ def test_op_resolves_the_flag_per_call():
     assert levers(Z.ZMoeConfig(BM=32, **c.kw)) == ("slab_q15", "slab_cs", "pass_cut") and levers(Z.ZMoeConfig(BM=64, **c.kw)) == ("slab_q15", "slab_cs", "pass_cut", "lock_on")
     b = ZO.ZMoeOp(w_dtype="bf16", fast=True, **S)  # bf16 weights: the preset is empty, ONE build per height, the default's
     assert keys(b) == [(min(h, 64), "fp32") for h in HS] and all(b._plain_cfg(h) == Z.ZMoeConfig(fast=False, BM=h, w_dtype="bf16", **S) for h in (16, 32, 64))
-    f16 = ZO.ZMoeOp(w_dtype="fp4", fast=True, slab_f16=True, **S)  # another slab format named next to the flag: that format, and the plain twin below the line
-    assert Z.ZMoeConfig(BM=16, **f16.kw).slab_half == "f16" and f16._plain_cfg(16) == Z.ZMoeConfig(fast=False, BM=16, w_dtype="fp4", **S) and keys(f16) == keys(fast)
 
 
 def test_op_line_by_the_channel_tables():
@@ -254,7 +255,7 @@ def test_op_line_by_the_channel_tables():
 def test_cut_levers_by_structure():
     """The two cut levers join by what the build IS, never by a token count: pass_cut where it is the 16-row build and
     its calls plan by themselves (the direct plan), lock_on where it is the 64-row build and the lock sorter has a
-    lane per expert; neither next to another plan tail, neither in a build that cannot take it."""
+    lane per expert; neither in a build that cannot take it."""
     kw = dict(S, w_dtype="fp4")
     f16, f64 = Z.ZMoeConfig(fast=True, BM=16, **kw), Z.ZMoeConfig(fast=True, BM=64, **kw)
     assert f16.pass_cut and f16.direct and f16.pcut == 4 and not f16.lock_on and not f16.LOCK
@@ -262,8 +263,6 @@ def test_cut_levers_by_structure():
     assert all(not getattr(Z.ZMoeConfig(fast=True, BM=bm, **kw), f) for bm in (32, 128) for f in ("pass_cut", "lock_on"))
     assert all(levers(Z.ZMoeConfig(fast=True, BM=bm, w_dtype="bf16", **S)) == () for bm in (16, 64))
     assert Z.ZMoeConfig(fast=True, BM=64, **dict(kw, E=384)).lock_on is False  # (a lane per expert)
-    for other in (dict(chain_on=True), dict(fit_on=True), dict(chain_on=True, bal_on=True)):  # another plan tail named: its plan
-        assert Z.ZMoeConfig(fast=True, BM=64, **kw, **other).lock_on is False, other
     assert Z.ZMoeConfig(fast=True, BM=16, dump_h=True, **kw).pass_cut is False  # (a debug build without the direct plan)
     # lock_on changes plan kernels only: the compute kernel's configuration is the q15 build's
     assert dataclasses.replace(f64, fast=False, lock_on=False) == Z.ZMoeConfig(BM=64, slab_q15=True, slab_cs=True, **kw) and f64.GAP and not f64.frontier

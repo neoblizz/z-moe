@@ -85,11 +85,11 @@ share_n = 2 do meet the deadline).
 
 The modules of the kernel, with the chapter of docs/ that explains each part in brackets:
   config.py        constants, ZMoeConfig: the layouts of the buffers and of LDS; every switch of a build with its
-                   default and what was measured [03-the-kernel.md; what stayed off: 07-what-did-not-work.md]; the
+                   default and what was measured [03-the-kernel.md; what did not work: 07-what-did-not-work.md]; the
                    schedule: xcd_rank, unit_range, writers [02-the-idea.md]
   compute.py       compile_zmoe, the compute kernel: the direct plans, make_sweep, make_phases, the reducers
                    (make_tail) [03-the-kernel.md; where its time goes: 04-where-the-time-goes.md]; _pack_half, _widen2
-                   (the half-size slab formats) [03-the-kernel.md]
+                   (the half-size slab format) [03-the-kernel.md]
   plan_kernels.py  compile_plan_tail, the plan kernels: the plan tail and zmoe_plan1 [02-the-idea.md];
                    compile_lock_sort, the sorter of lock-step row pieces, ZMoeConfig.lock_on [03-the-kernel.md]
   zmoe.py          this file, the host side: preshuffle_weights; cs_tables (channel exponents) [03-the-kernel.md];
@@ -115,32 +115,32 @@ from zmoe.kernel import cut as ZC
 from zmoe.kernel import ktime
 from zmoe.kernel import sorter as ZS
 from zmoe.kernel.compute import (
-    SLAB_INF, SLAB_LOW, _absbits, _bf16x8, _f16_bits, _pack_half, _q15_scale, _widen2, compile_zmoe,
+    SLAB_INF, SLAB_LOW, _absbits, _bf16x8, _pack_half, _q15_scale, _widen2, compile_zmoe,
 )  # fmt: skip
 from zmoe.kernel.config import (
-    AUXF, AUXR, AUXS, AUXW, BIG, C, CS_FLOOR, CS_HDR, CS_SMAX, CS_WIN, CUT_HDR, CUT_OFF, DMAX, DPU_MARK, EARLY_OFF,
+    AUXF, AUXR, AUXS, AUXW, BIG, C, CS_FLOOR, CS_HDR, CS_SMAX, CS_WIN, CUT_HDR, CUT_OFF, DMAX, DPU_MARK,
     FLAG_STRIDE, FR_CACHE, FR_ENT, FR_PCA, FR_PCB, LAX, LDS_LIMIT, P1_DUMP, P1_FAIL, P1_LDS, P1_MESH, P1_MMAX, P1_S1,
     P1_S1B, P1_S2, P1_STRIDE, P1_TMAX, P1_TN, P1_X, PACK_BYTES, PLAN_BYTES, PLAN_SLOT, PL_RP, PL_SR, PL_TE, SC_BT, SC_C,
     SC_C2, SC_DUMP, SC_END, SC_RP, SC_S1, SC_S2, SC_SR, SC_X, SHADOW_S1, TAG_VALUES, TW_SH, T_WAIT_END, ZMoeConfig,
-    _LAX, cut_tw, fit_low_model, fit_split, fit_tiles, kb_gate, mask_words, unit_range, writers, xcd_rank,
+    _LAX, cut_tw, kb_gate, mask_words, unit_range, writers, xcd_rank,
 )  # fmt: skip
 from zmoe.kernel.plan_kernels import _COUNT3, _lock_count3, _lock_launcher, compile_lock_sort, compile_plan_tail
 
 # PARTS names the modules that hold the rest of the kernel, in the order of their imports.  A tool that reads the
 # source text of the kernel reads this module and those, and the guard (kernel/checks/guard.py) wraps the compile entry
-# points in each of them.  __all__ names what this module defined when the kernel was one file, by the module that
-# defines it now, and the two imported modules that callers reach through this one.
+# points in each of them.  __all__ names what the four modules define, by the module that defines each name, and the
+# two imported modules that callers reach through this one.
 PARTS = (config, compute, plan_kernels)
 __all__ = [
     # config.py defines these names.
     "AUXF", "AUXR", "AUXS", "AUXW", "BIG", "C", "CS_FLOOR", "CS_HDR", "CS_SMAX", "CS_WIN", "CUT_HDR", "CUT_OFF", "DMAX",
-    "DPU_MARK", "EARLY_OFF", "FLAG_STRIDE", "FR_CACHE", "FR_ENT", "FR_PCA", "FR_PCB", "LAX", "LDS_LIMIT", "P1_DUMP",
+    "DPU_MARK", "FLAG_STRIDE", "FR_CACHE", "FR_ENT", "FR_PCA", "FR_PCB", "LAX", "LDS_LIMIT", "P1_DUMP",
     "P1_FAIL", "P1_LDS", "P1_MESH", "P1_MMAX", "P1_S1", "P1_S1B", "P1_S2", "P1_STRIDE", "P1_TMAX", "P1_TN", "P1_X",
     "PACK_BYTES", "PLAN_BYTES", "PLAN_SLOT", "PL_RP", "PL_SR", "PL_TE", "SC_BT", "SC_C", "SC_C2", "SC_DUMP", "SC_END",
     "SC_RP", "SC_S1", "SC_S2", "SC_SR", "SC_X", "SHADOW_S1", "TAG_VALUES", "TW_SH", "T_WAIT_END", "ZMoeConfig", "_LAX",
-    "cut_tw", "fit_low_model", "fit_split", "fit_tiles", "kb_gate", "mask_words", "unit_range", "writers", "xcd_rank",
+    "cut_tw", "kb_gate", "mask_words", "unit_range", "writers", "xcd_rank",
     # compute.py defines these names.
-    "SLAB_INF", "SLAB_LOW", "_absbits", "_bf16x8", "_f16_bits", "_pack_half", "_q15_scale", "_widen2", "compile_zmoe",
+    "SLAB_INF", "SLAB_LOW", "_absbits", "_bf16x8", "_pack_half", "_q15_scale", "_widen2", "compile_zmoe",
     # plan_kernels.py defines these names.
     "_COUNT3", "_lock_count3", "_lock_launcher", "compile_lock_sort", "compile_plan_tail",
     # This module defines these names.
@@ -291,9 +291,7 @@ def compile_only(cfg: ZMoeConfig, compute=True, p1kt=False, p1skew=()):
     s = torch.cuda.current_stream()
     if compute:
         compile_zmoe(cfg)._compile_only(*([0] * 15), 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, s)
-    if cfg.bal_on:
-        compile_plan_tail(cfg)._compile_only(*([0] * 6), 1, 0, 1, 0, 0, 1, 1, s)
-    elif cfg.LOCK:  # the lock sorter and the plan tail: one launcher
+    if cfg.LOCK:  # the lock sorter and the plan tail: one launcher
         compile_plan_tail(cfg)._compile_only(*([0] * 7), 1, 16, 1, 1, 0, 1, 1, 0, 0, 0, 0, *((0, 0, 0, 0) if cfg.DUP else ()), 1, s)
     elif cfg.DUP:
         compile_plan_tail(cfg)._compile_only(*([0] * 6), 1, 0, 1, 0, 0, 0, 0, 1, s)
@@ -497,7 +495,7 @@ class ZMoe:
         if cfg.CS:
             self._cs_sync()
         self.cost = self.cost_model()
-        self._cmax = max(ZC.cost_blocks(n, cfg.U, m) for n in range(1, cfg.nm + 1) for m in (self.cost, self.cut_model(0)))
+        self._cmax = max(ZC.cost_blocks(n, cfg.U, self.cost) for n in range(1, cfg.nm + 1))
         self.kernel = compile_zmoe(cfg)
         self.plan_tail = compile_plan_tail(cfg, self.cost)
         self.plan1 = compile_plan_tail(cfg, self.cost, one=True) if cfg.P1 else None  # cfg.plan_one: sorter + plan tail as one kernel
@@ -508,13 +506,6 @@ class ZMoe:
         self._p1_skip = False  # the next plan: the sorter's kernels (finish, after such a plan)
         self._p1dbg = 0  # debug: address of the stamp buffer of a p1kt build of the one-launch plan
         self.flags = None
-        # equal-time shares (cfg.bal_on): the 8 factors of the XCDs and the feedback state (kernel/cut.py
-        # BAL_*): all factors 1.0, gain 1 / 4, no dead band.  The plan kernel reads them (bal_fb: and moves them).
-        self.bal = None
-        if cfg.bal_on:
-            self.bal = torch.zeros(ZC.BAL_WORDS, dtype=torch.int32, device=self.w1.device)
-            self.bal[:8] = ZC.BAL_SC
-            self.bal[ZC.BAL_GAIN], self.bal[ZC.BAL_DEAD] = 64, 0  # measured: gain 1/4, no dead band
         self.kt = None
         self.epoch = 0  # launch counter of THIS flag buffer: only ever increases, so a stale flag never matches
         self.retries = 0  # relaunches after a flag-wait deadline (finish)
@@ -543,12 +534,6 @@ class ZMoe:
         """The cost model of the plan's cut (kernel/cut.py).  A subclass may override it to try another cost model."""
         return ZC.model(self.cfg.H, self.cfg.bpe, self.cfg.nm)
 
-    def cut_model(self, lv=None):
-        """The cost model the plan tail cuts with.  cfg.fit: sub-tiles below the build's own height (level lv < LVT) are
-        cut with the model of the build of their height (they are swept with its layout, ZMoeConfig.lay)."""
-        c = self.cfg
-        return self.cost if not c.fit or lv is None or lv == c.LVT else fit_low_model(c, self.cost)
-
     def _buffers(self, M, g):
         cfg = self.cfg
         if self._cap is None or self._cap[0] < M or self._cap[1] < g:
@@ -561,9 +546,6 @@ class ZMoe:
             if cfg.LOCK:  # row pieces: every hot rank a tile of its own, fewer than g of them
                 n_tiles += g
                 r_max += g * cfg.BM
-            if cfg.fit:  # shorter tiles than BM rows: the token plan's 16-row tiles (any number); the plan tail's sub-tiles (up to the grid)
-                md = min(M, DMAX)
-                n_tiles = max(n_tiles, g, md * cfg.K // 16 + min(cfg.E, md * cfg.K) if cfg.direct2 else 0)
             self._hcap = workers = min(g, n_tiles * cfg.U)  # ge <= min(g, T)
             n_slabs = n_tiles + workers - 1  # slab index = tile + rank
             d = self.dev
@@ -572,21 +554,21 @@ class ZMoe:
                 self.sorted_w = torch.empty(r_max, dtype=torch.float32, device=d)
                 # (plan_one: zeros, so that every entry is an expert id whatever a plan that did not complete left unwritten)
                 self.sorted_e = (torch.zeros if cfg.P1 else torch.empty)(r_max // cfg.BM + 1, dtype=torch.int32, device=d)
-                nvb = torch.zeros(CUT_OFF // 4 + cut_tw(g) + (g + n_sort * (2 * cfg.nm + 1) if cfg.fit else n_tiles) + 4, dtype=torch.int32, device=d)
+                nvb = torch.zeros(CUT_OFF // 4 + cut_tw(g) + n_tiles + 4, dtype=torch.int32, device=d)
                 self.sorter_sink = torch.empty((1, 64), dtype=torch.bfloat16, device=d)  # the sorter API zero-fills a buffer
                 self.rmeta = torch.randint(-(2**31), 2**31 - 1, (M * cfg.K,), dtype=torch.int32, device=d)  # dirty on purpose
                 self.ws = torch.empty((n_slabs * cfg.slab_bytes + 63) // 64 * 16, dtype=torch.float32, device=d)
-                # h scratch: slot (XCD, worker); chain seams: behind them a shared slot per tile (the h of a cut tile)
-                self.hs = torch.empty((cfg.XCDS * workers + (n_tiles if cfg.chain_on else 0)) * cfg.h_bytes // 2, dtype=torch.bfloat16, device=d)
-                self.flags = torch.zeros(((2 * g if cfg.bal_fb else g) + 1 + (n_slabs + 1 if cfg.frontier else 0)) * FLAG_STRIDE // 4, dtype=torch.int32, device=d)  # epoch continues: > 0 (bal_fb: + a busy word per launch id; frontier: + a progress line per slab)
+                # The h scratch has one slot per (XCD, worker).
+                self.hs = torch.empty(cfg.XCDS * workers * cfg.h_bytes // 2, dtype=torch.bfloat16, device=d)
+                self.flags = torch.zeros((g + 1 + (n_slabs + 1 if cfg.frontier else 0)) * FLAG_STRIDE // 4, dtype=torch.int32, device=d)  # The epoch continues and stays above 0.  A frontier build adds a progress line per slab.
                 self.ps = torch.empty(cfg.XCDS * g * PLAN_SLOT // 4 + mask_words(cfg.E), dtype=torch.int32, device=d)  # direct plan tables: slot (XCD, launch id)
                 self.pc = torch.zeros(cfg.E * P1_STRIDE // 4, dtype=torch.int32, device=d) if cfg.P1 else None  # plan_one: the experts' count lines
                 if cfg.LOCK:  # the sorter's workspace (its count kernels fill it, the lock sorter reads it): a byte per (expert, token), the experts' row counts
                     self.lws = torch.empty(self._lws_words(M), dtype=torch.int32, device=d)
             else:  # the same buffers as views of one arena from the caller's allocator; same sizes, same initial values
-                spec = (("ws", torch.float32, (n_slabs * cfg.slab_bytes + 63) // 64 * 16), ("hs", torch.bfloat16, (cfg.XCDS * workers + (n_tiles if cfg.chain_on else 0)) * cfg.h_bytes // 2),
-                        ("ps", torch.int32, cfg.XCDS * g * PLAN_SLOT // 4 + mask_words(cfg.E)), ("flags", torch.int32, ((2 * g if cfg.bal_fb else g) + 1 + (n_slabs + 1 if cfg.frontier else 0)) * FLAG_STRIDE // 4),
-                        ("nvb", torch.int32, CUT_OFF // 4 + cut_tw(g) + (g + n_sort * (2 * cfg.nm + 1) if cfg.fit else n_tiles) + 4), ("sorted_ids", torch.int32, r_max), ("sorted_w", torch.float32, r_max),
+                spec = (("ws", torch.float32, (n_slabs * cfg.slab_bytes + 63) // 64 * 16), ("hs", torch.bfloat16, cfg.XCDS * workers * cfg.h_bytes // 2),
+                        ("ps", torch.int32, cfg.XCDS * g * PLAN_SLOT // 4 + mask_words(cfg.E)), ("flags", torch.int32, (g + 1 + (n_slabs + 1 if cfg.frontier else 0)) * FLAG_STRIDE // 4),
+                        ("nvb", torch.int32, CUT_OFF // 4 + cut_tw(g) + n_tiles + 4), ("sorted_ids", torch.int32, r_max), ("sorted_w", torch.float32, r_max),
                         ("sorted_e", torch.int32, r_max // cfg.BM + 1), ("rmeta", torch.int32, M * cfg.K), ("sorter_sink", torch.bfloat16, 64))  # fmt: skip
                 if cfg.P1:  # behind the others: their offsets are those of a build without it
                     spec += (("pc", torch.int32, cfg.E * P1_STRIDE // 4),)
@@ -846,21 +828,13 @@ class ZMoe:
         """The limits of the cut table for the last plan's token count and a grid of g."""
         cfg = self.cfg
         n_tiles_ub = self._plan_M * cfg.K // cfg.BM + min(cfg.E, self._plan_M * cfg.K)
-        if cfg.fit:  # the tables of the sub-tiles; a tile entry is (first 16-row block, 24 bits | real blocks)
-            assert self.cuts.numel() >= cut_tw(g) + g + n_tiles_ub * (2 * cfg.nm + 1) and n_tiles_ub * cfg.nm < 1 << 24
-            n_tiles_ub = max(n_tiles_ub, g)
         assert ZC.fits32(n_tiles_ub, cfg.U, g, self._cmax), "cut table arithmetic is 32 bit"
         assert self.cuts.numel() >= cut_tw(g) + n_tiles_ub and g < 1 << TW_SH and cfg.U < 1 << (31 - TW_SH)
-        assert not cfg.chain_on or (n_tiles_ub * cfg.U < 1 << ZC.CM_SH and self._cmax * g * 2048 < 2**31 and self.cost.chain_k <= 2048)
 
     def _tail(self, emap, nmap, g, grid):
         cfg = self.cfg
         self._tail_ok(g)
         self._cut_g = g
-        if cfg.bal_on:
-            _run(self.plan_tail, self.sorted_ids.data_ptr(), self.sorted_e.data_ptr(), self.num_valid.data_ptr(), self.rmeta.data_ptr(), emap,
-                 self.cuts.data_ptr(), self._plan_M, nmap, g, self.bal.data_ptr(), self.flags.data_ptr(), self._cap[1], grid, _current_stream(self._didx))  # fmt: skip
-            return
         if cfg.DUP:
             _run(self.plan_tail, self.sorted_ids.data_ptr(), self.sorted_e.data_ptr(), self.num_valid.data_ptr(),
                  self.rmeta.data_ptr(), emap, self.cuts.data_ptr(), self._plan_M, nmap, g,
@@ -868,29 +842,6 @@ class ZMoe:
             return
         _run(self.plan_tail, self.sorted_ids.data_ptr(), self.sorted_e.data_ptr(), self.num_valid.data_ptr(),
              self.rmeta.data_ptr(), emap, self.cuts.data_ptr(), self._plan_M, nmap, g, grid, _current_stream(self._didx))  # fmt: skip
-
-    def set_factors(self, f):
-        """bal_on: the factors of the 8 XCDs (launch id % 8), any positive scale; kept inside [0.8125, 1.1875] of
-        their mean by the plan kernel.  Reads nothing; the next plan() uses them."""
-        f = [float(v) for v in f]
-        m = sum(f) / 8
-        self.bal[:8] = torch.tensor([round(ZC.BAL_SC * v / m) for v in f], dtype=torch.int32, device=self.dev)
-
-    def factors(self):
-        """bal_on: the 8 factors as the plan kernel last left them (synchronizes), 1.0 = BAL_SC."""
-        return self.bal[:8].tolist()
-
-    def busy_words(self, g=None):
-        """bal_fb: the busy time of every launch id of the last compute launch, in 10 ns ticks (0: did not work); synchronizes."""
-        cap = self._cap[1]
-        return self.flags.view(-1, FLAG_STRIDE // 4)[cap + 1 : cap + 1 + (cap if g is None else g), 0].tolist()
-
-    def bal_schedule(self):
-        """bal_on: host view of the last plan's table, read from the device (synchronizes) -> (ge, cut, kinds, r0)."""
-        c = self.cuts.cpu().tolist()
-        ge = c[0]
-        w = c[CUT_HDR : CUT_HDR + ge + 1]
-        return ge, [x & ((1 << ZC.CM_SH) - 1) for x in w], [(x >> ZC.CM_SH) & 15 for x in w], (c[2] >> 5) & 7 if c[2] & 16 else None
 
     def sorter_blocks(self):
         """Real 16-row blocks of every BM-row tile of the last sorter run (reads the sorter's output: synchronizes)."""
@@ -900,19 +851,17 @@ class ZMoe:
         return sid.sum(1).tolist()
 
     def tile_blocks(self):
-        """Real 16-row blocks of every tile of the last plan (cfg.fit: of the plan tail's sub-tiles for its grid)."""
-        n16 = self.sorter_blocks()
-        return fit_split(n16, self.cfg.nm, self._cut_g)[1] if self.cfg.fit else n16
+        """Real 16-row blocks of every tile of the last plan.  The plan's tiles are the ones that sorter_blocks reads."""
+        return self.sorter_blocks()
 
     def schedule(self, g=None):
         """Host view of the schedule of the last sorter plan at grid size g (reads the plan: synchronizes)."""
         c = self.cfg
         nme = self.tile_blocks()
         gg = c.CUS if g is None else g
-        cost = self.cut_model(fit_split(self.sorter_blocks(), c.nm, gg)[0]) if c.fit else self.cost
-        if g is None and grid_slices(len(nme), c.U, gg, c.CUS, c.SEAM) and ZC.tiles_near_equal(nme, c.U, cost):
+        if g is None and grid_slices(len(nme), c.U, gg, c.CUS, c.SEAM) and ZC.tiles_near_equal(nme, c.U, self.cost):
             return schedule(len(nme), c.U, gg, c.XCDS, True, c.CUS, c.SEAM)
-        return schedule_cut(nme, c.U, gg, cost, c.XCDS)
+        return schedule_cut(nme, c.U, gg, self.cost, c.XCDS)
 
     def compute(self, x, y, g=None, direct=None, expert_mask=None):
         """The one compute launch (asynchronous).  Call finish() before using y.
@@ -1048,7 +997,7 @@ class ZMoe:
                 x, y, g, direct, lmask = self._last
                 if self._wide is None:
                     # (its work buffers come from the caller's allocator too)
-                    self._wide = ZMoe(replace(self.cfg, slab_f16=False, slab_bf16=False, slab_q15=False), share=self, alloc=self.alloc)
+                    self._wide = ZMoe(replace(self.cfg, slab_q15=False), share=self, alloc=self.alloc)
                 self._wide._wptr = (*self._wptr[:3], self.s2.data_ptr()) if self.cfg.CS else self._wptr  # (slab_cs: the fp32 build reads the unfolded scales)
                 ids, tw, mask = (direct[0], direct[1], lmask) if direct is not None else self._route
                 self.wide_fallbacks += 1

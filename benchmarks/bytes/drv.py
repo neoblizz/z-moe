@@ -74,7 +74,7 @@ def z_info(v, M, counts):
     nm = c.nm
     d = dict(BM=c.BM, U=c.U, nm=nm, slab_half=c.slab_half, slab_bytes=c.slab_bytes, h_bytes=c.h_bytes, direct=c.direct_ok(M), status=str(v.status()),
              g_slots={n: list(c.g_slots(n)) for n in range(1, nm + 1)}, nbd={n: c.nbd(n) for n in range(1, nm + 1)}, ncp={n: c.ncp(n) for n in range(1, nm + 1)},
-             lay={n: list(c.lay(n)) for n in range(1, nm + 1)}, w1_bytes=c.w1_bytes, w2_bytes=c.w2_bytes, s1_bytes=c.s1_bytes, s2_bytes=c.s2_bytes,
+             lay={n: [c.XB, c.NFC] for n in range(1, nm + 1)}, w1_bytes=c.w1_bytes, w2_bytes=c.w2_bytes, s1_bytes=c.s1_bytes, s2_bytes=c.s2_bytes,
              CUS=c.CUS, XCDS=c.XCDS, K=c.K, H=c.H, I=c.I, E=c.E)  # fmt: skip
     if d["direct"] == 0:
         nme = [int(n) for n in b.tile_blocks()]

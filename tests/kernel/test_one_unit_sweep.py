@@ -50,7 +50,7 @@ def test_g1x_where_it_applies():
         assert [c.nla_la(n, 1) for n in (1, 2, 4, 8)] == [0, 0, 0, 0] and [c.nla_la(n, 1, True) for n in (2, 4, 8)] == [0, 0, 0]
         assert d.NLG == ((dt, bm) in (("fp4", 16), ("fp4", 32))), (dt, bm)
     # not in a build without the gated chain: nothing changes there
-    for kw in (dict(nla=False), dict(nla=True), dict(ksplit_on=True), dict(kbytes="gate1")):
+    for kw in (dict(nla=False),):
         a, b = Z.ZMoeConfig(**base, BM=16, w_dtype="fp4", **kw), Z.ZMoeConfig(**base, BM=16, w_dtype="fp4", g1x=True, **kw)
         assert a.g1x is False and a.dp1 is False, kw  # (the defaults resolve to off without the gated chain)
         assert not b.NLG and [b.nla_la(n, 1, gt) for n in (1, 2, 4) for gt in (False, True)] == [a.nla_la(n, 1, gt) for n in (1, 2, 4) for gt in (False, True)], kw
@@ -86,7 +86,7 @@ def test_g1x_bits_of_the_default_build(xops, M, g):
         rows = torch.bincount(inp.topk_ids.flatten().long(), minlength=W.E)
         tiles = int(((rows + c.BM - 1) // c.BM).sum().item())
         ge = Z.grid_rule(tiles, c.U, c.CUS, c.CUS, c.SEAM) if g is None else max(1, min(g, tiles * c.U))
-        GATED.setdefault(name, []).append(bool(Z.kb_gate(tiles * c.U, ge, 1)))  # host mirror of the kernel's choice (direct plan)
+        GATED.setdefault(name, []).append(bool(Z.kb_gate(tiles * c.U, ge)))  # host mirror of the kernel's choice (direct plan)
     assert op.fallbacks == 0 and op.retries == 0
 
 

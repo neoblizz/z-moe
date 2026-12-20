@@ -161,6 +161,24 @@ def test_not_applicable_plans_as_before():
     assert op.plan_ones == 0 and int(b["num_valid"][1]) == 400 and int(b["num_valid"][0]) % 16 == 0
 
 
+@pytest.mark.parametrize("bm,M", [(32, 40000), (128, 140000)])
+def test_call_above_the_limits_plans_as_before(bm, M):
+    """A call of more than P1_MMAX tokens or of more than P1_TMAX tiles is planned by the sorter's kernels and the plan
+    tail, also in a build that has the one-launch plan.  Both calls are above both limits.  The default build of the
+    toy shape, y against the reference."""
+    W = inputs.make_weights("toy", "mxfp4", seed=2)
+    cfg = Z.ZMoeConfig(H=W.H, I=W.I, E=W.E, K=W.K, BM=bm, w_dtype="fp4")
+    assert cfg.P1 and M > Z.P1_MMAX and M * W.K // bm + W.E > Z.P1_TMAX
+    detector(lambda: Z.compile_only(cfg))
+    op = Z.ZMoe(cfg, packed=inputs.preshuffle_mxfp4(W))
+    inp = inputs.make_inputs(M, "uniform", weights=W, seed=3)
+    y = op(inp.x, inp.topk_ids, inp.topk_w, y=nan_y(M, W.H))
+    torch.cuda.synchronize()
+    m = inputs.compare(y, inp.reference())
+    assert op.plan1 is not None and op.plan_ones == 0 and op.status() == 0 and op.retries == 0
+    assert not m["nan"] and m["cos"] > 0.99999, m
+
+
 # ------------------------------------------------------------------------------------------- 2. the plan's buffers
 @pytest.mark.parametrize("name,bm,wd", [("p1_e16", 16, "bf16"), ("p1_e16", 32, "bf16"), ("gm_small", 16, "fp4"), ("gm_small", 64, "fp4")])
 @pytest.mark.parametrize("M", [1, 17, 300, 1024, 1025, 2049, 4096])
@@ -197,19 +215,6 @@ def test_plan_buffers(name, bm, wd, M):
     assert B.plan_ones == n0 + 12 and B.plan_fallbacks == 0 and A.plan_ones == 0
     assert (C is not B) == (bm == 32) and (C is B or (C.plan_ones == nc + 12 and C.plan_fallbacks == 0))
     assert laid >= 1 or (name, bm, M) != ("p1_e16", 32, 300), (name, bm, M, laid)  # M 300 on 16 experts: 38 tiles and more of 32 rows on the aligned grid
-
-
-def test_plan_buffers_fit():
-    """fit_on: the plan tail's sub-tile tables from the tile table in LDS."""
-    A, B = plan_ops("gm_small", 64, "fp4", fit_on=True)
-    E, K = A.cfg.E, A.cfg.K
-    gen = torch.Generator().manual_seed(7)
-    for M in (300, 1000, 2500):
-        for kind in ("uniform", "zipf"):
-            ids, tw = routing(kind, M, E, K, gen).to(DEV).contiguous(), torch.rand((M, K), generator=gen).to(DEV)
-            for g in (None, 64, 300):
-                a, b = planned(A, ids, tw, None, g, M), planned(B, ids, tw, None, g, M)
-                assert not [k for k in a if k != "dup" and not torch.equal(a[k], b[k])], (M, kind, g)
 
 
 def test_duplicate_gets_the_last_slot():

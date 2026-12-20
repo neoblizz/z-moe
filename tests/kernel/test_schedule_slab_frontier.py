@@ -58,7 +58,7 @@ def same(a, b):
 def test_config():
     d = {f.name: f.default for f in dataclasses.fields(ZMoeConfig)}
     # shadow, slab_blk, frontier and plan_one are on by default (None = on where the configuration can take it)
-    assert d["shadow"] is None and d["slab_blk"] is None and d["frontier"] is None and d["pad"] == 0 and d["kpass"] is False
+    assert d["shadow"] is None and d["slab_blk"] is None and d["frontier"] is None and d["kpass"] is False
     c = ZMoeConfig(BM=128, w_dtype="fp4", **S)
     assert c.shadow == S1 and c.slab_blk is True and c.SBF == ("sl32", "pr") and c.frontier is True and c.plan_one is True and c.P1
     t = ZMoeConfig(BM=128, w_dtype="fp4", **S, **TAG_VALUES)  # the old values, explicitly: the kernel of the tag

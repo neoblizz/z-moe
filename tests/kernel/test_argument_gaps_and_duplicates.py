@@ -1,8 +1,8 @@
 """Kernel-argument gaps, duplicate expert ids, and the rounding-tie check.
 
-  1. ZMoeConfig.arg_gap.  Two builds faulted because the register allocator spilled a merged kernel-argument
-     register that was only partly defined (llvm/llvm-project#225054).  With the gaps no argument loads are
-     merged.  The builds that faulted run here with the gaps on.  The builds without the gaps are not run.
+  1. ZMoeConfig.arg_gap.  The register allocator can spill a merged kernel-argument register that is only partly
+     defined (llvm/llvm-project#225054).  With the gaps no argument loads are merged.  The test checks which
+     builds take them.
   2. Duplicate expert ids in a token (ZMoeConfig.dup_check): every plan gives the y of the fp64 reference;
      unchecked launches raise; distinct ids give the bits of the build without the check.
   3. tie_check (test_bf16_basics.py) rejects an element moved 2 ulp beyond the tolerance, a row moved by the flip
@@ -16,7 +16,7 @@ import torch
 
 from support import inputs
 from zmoe.kernel import op as ZO
-from zmoe.kernel.zmoe import ZMoe, ZMoeConfig
+from zmoe.kernel.zmoe import ZMoeConfig
 from goal_matrix import FAR
 from test_decode_plans import nan_y
 from test_bf16_basics import explain_h_flips, tie_check
@@ -34,20 +34,9 @@ inputs.SHAPES.setdefault("m1_small", (8, 2, 256, 128))
 def test_gap_defaults():
     base = dict(H=7168, I=256, E=256, K=8, w_dtype="fp4")
     assert not ZMoeConfig(**base).GAP and ZMoeConfig(**base).dup_check  # the default build: no gaps
-    for lever in ("ksplit_on", "chain_on", "slab_f16", "slab_q15", "slab_bf16", "pass_cut"):
+    for lever in ("slab_q15", "pass_cut"):
         assert ZMoeConfig(**base, **{lever: True}).GAP, lever
-    assert ZMoeConfig(**dict(base, I=2048), BM=64, fit_on=True).GAP
-    assert not ZMoeConfig(**base, ksplit_on=True, arg_gap=False).GAP and ZMoeConfig(**base, arg_gap=True).GAP
-
-
-_W = {}
-
-
-def weights(shape):
-    if shape not in _W:
-        _W.clear()  # one large weight set at a time
-        _W[shape] = inputs.make_weights(shape, "mxfp4", seed=0)
-    return _W[shape]
+    assert not ZMoeConfig(**base, slab_q15=True, arg_gap=False).GAP and ZMoeConfig(**base, arg_gap=True).GAP
 
 
 def close(inp, y, ref, mask=None):
@@ -77,72 +66,6 @@ def run_ok(op, inp, g, direct=None, mask=None, ref=None):
     else:
         close(inp, y, ref, mask)
     return y
-
-
-# (shape, calls (M, routing, g, direct)): K split ALONE, tile height 16.  M = 1: the K-split pass itself; M = 16: one-unit
-# and wider pieces; M = 300 / 600: the sorter plan, more units than CUs (the plain passes of the K-split build).
-KS_CALLS = [(1, "uniform", None, None), (1, "uniform", 256, None), (4, "uniform", None, None), (16, "uniform", None, None), (16, "uniform", 64, None),
-            (16, "uniform", 1, False), (64, "replay:decode", None, None), (300, "uniform", None, None), (300, "uniform", 1, None), (600, "zipf", 257, None)]  # fmt: skip
-
-
-@pytest.mark.parametrize("shape", ["dsv3_tp8", "qwen3_30b", "qwen3", "dsv3"])
-def test_ksplit_alone(shape):
-    """`ksplit_on` alone: 'illegal memory access' on dsv3_tp8 at every M, plan and grid before the gaps."""
-    W = weights(shape)
-    op = make_op(W, 16, ksplit_on=True)
-    assert op.cfg.ksplit and op.cfg.GAP and not op.cfg.ZR
-    for M, routing, g, direct in KS_CALLS:
-        if routing.startswith("replay") and W.E % 128:
-            continue
-        run_ok(op, inputs.make_inputs(M, routing, weights=W, seed=1), g, direct)
-    assert op.retries == 0 and op.fallbacks == 0 and op.dedups == 0
-
-
-def test_ksplit_alone_dep8():
-    """DEP8: one shard of DeepSeek-V3 under an expert mask of 32 experts (direct plans and the sorter plan)."""
-    W = weights("dsv3")
-    op = make_op(W, 16, ksplit_on=True)
-    mask = torch.zeros(W.E, dtype=torch.int32, device=DEV)
-    mask[7 * 32 : 8 * 32] = 1
-    for M, routing, g, direct in [(1, "uniform", None, None), (16, "uniform", None, None), (64, "uniform", 256, None), (64, "uniform", 7, False), (300, "uniform", None, None)]:
-        inp = inputs.make_inputs(M, routing, weights=W, seed=2)
-        ref = inputs.reference(inp.x, inp.topk_ids, inp.topk_w * (mask[inp.topk_ids.long()] != 0), W.W1, W.W2)
-        run_ok(op, inp, g, direct, mask, ref)
-    assert op.retries == 0
-
-
-@pytest.mark.parametrize("M", [1, 4, 16, 18, 19, 64])
-def test_op_ksplit_f16_on_tp8(M):
-    """ZMoeOp(ksplit_on, slab_f16) on the TP8 shard: below M 19 it runs the fp32-slab build = K split alone, which
-    faulted."""
-    W = weights("dsv3_tp8")
-    key = ("op", "dsv3_tp8")
-    if key not in _W:
-        _W[key] = ZO.ZMoeOp(W.H, W.I, W.E, W.K, "fp4", packed=inputs.preshuffle_mxfp4(W), ksplit_on=True, slab_f16=True)
-    op = _W[key]
-    inp = inputs.make_inputs(M, "uniform", weights=W, seed=3)
-    y = op(inp.x, inp.topk_ids, inp.topk_w, y=nan_y(M, W.H))
-    torch.cuda.synchronize()
-    m = inputs.compare(y, inp.reference())
-    assert op.status() == 0 and not m["nan"] and m["cos"] > 0.99999 and m["rel_rms"] < 1.8e-3 and m["n_bad"] <= max(3, y.numel() // 10000), m
-    assert op.packs(M) == (M >= 19) and op.retries == 0
-
-
-def test_pinned_zero_f16_height_16():
-    """The second build that faulted (zero from a strictly pinned constant, `sched_sgpr(0)`; ZMoeConfig.zpin), tile height 16,
-    f16 slab, direct plans: it faulted without the gaps (topk_w was the argument that was never stored)."""
-    W = weights("dsv3")
-    op = make_op(W, 16, slab_f16=True, zpin=True)
-    ref32 = make_op(W, 16, slab_f16=True)
-    assert op.cfg.GAP and op.cfg.ZR
-    for M, routing, g in [(64, "replay:decode", 1), (64, "replay:decode", 256), (64, "replay:decode", None), (16, "uniform", 1), (300, "uniform", 1)]:
-        inp = inputs.make_inputs(M, routing, weights=W, seed=3)
-        y = op(inp.x, inp.topk_ids, inp.topk_w, g=g, y=nan_y(M, W.H))
-        y0 = ref32(inp.x, inp.topk_ids, inp.topk_w, g=g, y=nan_y(M, W.H))
-        torch.cuda.synchronize()
-        m = inputs.compare(y, inp.reference())
-        assert op.status() == 0 and not m["nan"] and m["rel_rms"] < 1.8e-3, m
-        assert torch.equal(y.view(torch.int16), y0.view(torch.int16)), "the pinned zero changes no bit"
 
 
 # ------------------------------------------------------------------------------------------- 2. duplicate expert ids
@@ -388,32 +311,5 @@ def test_tie_check_accepts_a_genuine_tie(tie_case):
     assert inputs.compare(y2, adj)["n_bad"] == 0
 
 
-# ------------------------------------------------------------------------------------------- 4. found with the levers on
-def test_f16_fallback_build_takes_the_callers_allocator():
-    """alloc=: the fp32-slab build that recomputes an out-of-range f16 call keeps its work buffers in an arena from
-    the caller's allocator too (before: torch allocations, whatever alloc= said)."""
-    from test_half_precision_slab import scaled
-
-    inputs.SHAPES.setdefault("cut_small", (16, 4, 256, 512))
-    W = inputs.make_weights("cut_small", "mxfp4", seed=1)
-    got = []
-
-    def alloc(n):
-        got.append(torch.empty(n + 4096, dtype=torch.uint8, device=DEV)[:n])
-        return got[-1]
-
-    half = ZMoe(ZMoeConfig(H=W.H, I=W.I, E=W.E, K=W.K, BM=16, w_dtype="fp4", slab_f16=True), packed=inputs.preshuffle_mxfp4(W), alloc=alloc)
-    wide = make_op(W, 16)
-    inp = scaled(inputs.make_inputs(300, "uniform", weights=W, seed=1), 400.0)  # partials above the largest f16
-    ya = half(inp.x, inp.topk_ids, inp.topk_w, g=256, y=nan_y(300, W.H))
-    yb = wide(inp.x, inp.topk_ids, inp.topk_w, g=256, y=nan_y(300, W.H))
-    assert half.wide_fallbacks == 1 and half.status() == 0 and torch.equal(ya.view(torch.int16), yb.view(torch.int16))
-    w = half._wide
-    assert len(got) == 2 and any(w.arena is a for a in got) and any(half.arena is a for a in got)
-    lo, hi = w.arena.data_ptr(), w.arena.data_ptr() + w.arena.numel()
-    assert all(lo <= t.data_ptr() and t.data_ptr() + t.numel() * t.element_size() <= hi for t in (w.ws, w.hs, w.flags, w.ps, w.sorted_ids, w.rmeta))
-
-
-# Note on section 1: whether a given build meets the allocator defect depends on the whole register assignment (a
-# change of one compare moved both faulting builds off it).  The tests of section 1 therefore guard the builds as
-# they are; after a change of the kernel or the compiler, run the miscompile detector (zmoe.kernel.checks.halfcopy).
+# Note on section 1: whether a given build meets the allocator defect depends on the whole register assignment.
+# After a change of the kernel or the compiler, run the miscompile detector (zmoe.kernel.checks.halfcopy).

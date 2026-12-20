@@ -1,8 +1,8 @@
 """ZMoeConfig.dpu: the down phase of a small piece as one chain, for more than one unit.
 
-With dpu = n (4 or 8), a piece of 2, 4 .. n units of a direct-plan call that starts at a multiple of its size
-takes its gate / up pass and then the K steps of its column passes in a straight line, with nothing in LDS.
-dpu = 0 switches it off.
+With dpu = 4, a piece of 2 or 4 units of a direct-plan call that starts at a multiple of its size takes its
+gate / up pass and then the K steps of its column passes in a straight line, with nothing in LDS.  dpu = 0 switches
+it off.
 
     python -m pytest tests/kernel/test_down_chain.py
 """
@@ -25,7 +25,7 @@ inputs.SHAPES.setdefault("dpu_s", (64, 2, 1536, 512))  # E, K, H, I: 8 units per
 SKEW8 = ("p", "s", "e", "g", "d", "r", "k")
 GS = [1, 2, 7, 64, 255, 256, 257, None]
 MS = [1, 2, 3, 4, 5, 8, 16, 64]
-DPU = 8
+DPU = 4
 
 
 def same(a, b):
@@ -70,13 +70,13 @@ def test_dpu_where_it_applies():
     base = dict(H=7168, I=2048, E=256, K=8, w_dtype="fp4")
     dflt = {f.name: f.default for f in dataclasses.fields(Z.ZMoeConfig)}
     assert dflt["dpu"] is None and Z.TAG_VALUES["dpu"] == 0 and "dpu_one" not in dflt  # None = 4 where the build has the chain
-    n, c0, c4, c8 = Z.ZMoeConfig(**base, BM=16), Z.ZMoeConfig(**base, BM=16, dpu=0), Z.ZMoeConfig(**base, BM=16, dpu=4), Z.ZMoeConfig(**base, BM=16, dpu=8)
-    assert n.dpu == 4 and n == c4 and n != c0 and c0.dpu == 0 and c0.DPU == 0 and c4.DPU == 4 and c8.DPU == 8 and c4.dp1 and c4.NLG
+    n, c0, c4 = Z.ZMoeConfig(**base, BM=16), Z.ZMoeConfig(**base, BM=16, dpu=0), Z.ZMoeConfig(**base, BM=16, dpu=4)
+    assert n.dpu == 4 and n == c4 and n != c0 and c0.dpu == 0 and c0.DPU == 0 and c4.DPU == 4 and c4.dp1 and c4.NLG
     t = Z.ZMoeConfig(**base, BM=16, **Z.TAG_VALUES)  # the first tag: none of the decode sweeps
     assert t.dpu == 0 and t.DPU == 0 and not t.NLG and t.g1x is False and t.dp1 is False
-    for c in (c4, c8):  # no layout constant changes: the chain has nothing in LDS
+    for c in (c4,):  # no layout constant changes: the chain has nothing in LDS
         assert c.lds_bytes == c0.lds_bytes and c.GAP == c0.GAP and c.nbd(1) == c0.nbd(1) == 16 and c.ncp(1) == c0.ncp(1) == 7 and c.direct == c0.direct
-    for bad in (1, 2, 3, 6, 16, -2, True):  # (2: a value that no test launched)
+    for bad in (1, 2, 3, 6, 8, 16, -2, True):  # (2: a value that no test launched; 8: the chain of up to 8 units is not in the kernel any more)
         with pytest.raises(AssertionError, match="dpu ="):
             Z.ZMoeConfig(**base, BM=16, dpu=bad)
     with pytest.raises(TypeError):  # an ablation that was tried is not a field
@@ -87,7 +87,7 @@ def test_dpu_where_it_applies():
         assert d.dpu == d.DPU == (4 if has else 0) and e.DPU == (4 if has else 0), (dt, bm)
         assert d == (e if has else Z.ZMoeConfig(**kw, dpu=0)), (dt, bm)  # the default: the chain where the build has it, else flag off
         assert Z.ZMoeConfig(**kw, **Z.TAG_VALUES).dpu == 0 and Z.ZMoeConfig(**kw, dpu=0).DPU == 0, (dt, bm)
-    for kw in (dict(nla=False), dict(nla=True), dict(ksplit_on=True), dict(kbytes="gate1"), dict(kbytes="gate"), dict(chain_on=True), dict(xdbg=("fw_post",)), dict(fit_on=True), dict(dump_h=True)):
+    for kw in (dict(nla=False), dict(dump_h=True)):
         assert Z.ZMoeConfig(**base, BM=16, **kw).dpu == 0, kw  # the default resolves to off where the build has no chain
         assert Z.ZMoeConfig(**base, BM=16, dpu=4, **kw).DPU == 0, kw
     assert Z.ZMoeConfig(**base, BM=16, dp1=False).DPU == 4  # (the one-unit chain of dp1 is another flag)
@@ -98,7 +98,7 @@ def test_dpu_where_it_applies():
     assert c4.ncp(1) <= Z.DPU_MARK < 15  # kpass: slot DPU_MARK of a piece record is no pass's stamp (test_dpu_chain_marked_by_the_kernel)
 
 
-@pytest.fixture(scope="module", params=[("dsv3", 8), ("dpu_s", 8), ("dsv3", 4)], ids=lambda p: f"{p[0]}-dpu{p[1]}")
+@pytest.fixture(scope="module", params=[("dpu_s", 4), ("dsv3", 4)], ids=lambda p: f"{p[0]}-dpu{p[1]}")
 def dops(request):
     name, n = request.param
     _free()  # (the ops of the parameter before this one)
@@ -137,7 +137,7 @@ def mirror(cfg, ids, g, n):
         for st, a, b in pieces:
             u = b - a
             assert st + w not in out
-            out[st + w] = (tr[st], u, u if u in (2, 4, 8) and u <= n and a % u == 0 else 0)
+            out[st + w] = (tr[st], u, u if u in (2, 4) and u <= n and a % u == 0 else 0)
     return out
 
 
@@ -175,7 +175,7 @@ def test_dpu_chain_taken(dops):
     assert any(on and not off for on, off, _, _ in t), (name, "no call in which every piece takes the chain")
     assert any(off and not on for on, off, _, _ in t), (name, "no call in which no piece takes the chain")
     assert any(on and off for on, off, _, _ in t), (name, "no call that mixes both")
-    assert {u for _, _, us, _ in t for u in us} == {u for u in (2, 4, 8) if u <= op.cfg.DPU}, name
+    assert {u for _, _, us, _ in t for u in us} == {u for u in (2, 4) if u <= op.cfg.DPU}, name
     # chain pieces of tiles with one row and of tiles with several rows in ONE call
     assert any(rs == {1, 2} for _, _, _, rs in t), (name, "no call with chain pieces of one-row and of several-row tiles")
 

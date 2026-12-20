@@ -56,10 +56,17 @@ def test_config():
     assert c.SBF == () and c.slab_rq == 0 and ZMoeConfig(BM=128, w_dtype="fp4", slab_blk=False, **S).SBF == ()
     t = ZMoeConfig(BM=128, w_dtype="fp4", slab_blk=True, **S)
     assert t.SBF == ("sl32", "pr") and t.slab_rq == 8 and t.slab_bytes == c.slab_bytes and t.h_bytes == c.h_bytes
-    assert ZMoeConfig(BM=16, slab_blk=("sl",), **S).slab_rq == 4 and ZMoeConfig(BM=16, slab_blk=("sl64", "hk"), **S).slab_rq == 16
     for bad in (("pr",), ("sl", "pr"), ("sl", "sl32"), ("b2",)):
         with pytest.raises(AssertionError):
             ZMoeConfig(BM=128, w_dtype="fp4", slab_blk=bad, **S)
+    # The layouts that were measured and removed are refused too: the kernel takes no tuple of features any more.
+    for gone in (("sl",), ("sl32",), ("sl64",), ("hk",), ("sl32", "pr")):
+        with pytest.raises(AssertionError, match="slab_blk ="):
+            ZMoeConfig(BM=128, w_dtype="fp4", slab_blk=gone, **S)
+    # Every value that Python treats as false is the row-major slab, as False and () are.  A list is what () becomes
+    # when a configuration passes through JSON, as it does in benchmarks/check_build.py.
+    for off in ([], 0):
+        assert ZMoeConfig(BM=128, w_dtype="fp4", slab_blk=off, **S).SBF == ()
 
 
 # ------------------------------------------------------------------------------------------------ the address algebra
@@ -103,7 +110,7 @@ def _load_byte(H, cbr, row, unit, half=False):
 
 
 @pytest.mark.parametrize("H,bm,n", [(7168, 128, 8), (7168, 64, 14), (7168, 16, 16), (256, 32, 2), (512, 64, 4)])
-@pytest.mark.parametrize("cbr,paired", [(0, False), (1, False), (2, False), (4, False), (2, True)])
+@pytest.mark.parametrize("cbr,paired", [(0, False), (2, False), (2, True)])
 @pytest.mark.parametrize("half", [False, True])
 def test_layout_host(H, bm, n, cbr, paired, half):
     per = n // 2 if half else n
@@ -113,7 +120,7 @@ def test_layout_host(H, bm, n, cbr, paired, half):
     seen = {}
     for st in _store_bytes(H, nm, n, cbr, paired, half):
         addr = sorted(a for a, _ in st)
-        if cbr == 1 or paired:  # one contiguous KiB of whole 128 B lines
+        if paired:  # one contiguous KiB of whole 128 B lines
             assert addr == list(range(addr[0], addr[0] + 1024, 16)) and addr[0] % 128 == 0, (cbr, paired, addr[:4])
         for a, (row, piece, q4) in st:
             assert a not in seen and 0 <= a < bm * srow
@@ -149,19 +156,7 @@ def test_bits_true(dsv3_w, shadow):
     assert new.retries == 0 and ref.retries == 0 and new.fallbacks == ref.fallbacks
 
 
-@pytest.mark.parametrize("feat", [("sl",), ("sl32",), ("sl64",), ("hk",), ("sl32", "pr", "hk")])
-def test_bits_features(dsv3_w, feat):
-    """The other layouts of the experiment (refuted or without effect on the call time, kept as ablations):
-    bit-equal to the default at tile height 128, whole tiles and K-seam pieces."""
-    W, pk = dsv3_w
-    ref, new = mk(W, pk, shadow=(), slab_blk=()), mk(W, pk, shadow=SHADOW, slab_blk=feat)
-    for ci, (M, routing, g) in enumerate([(4096, "balanced", 256), (2048, "replay:prefill", 257), (300, "uniform", 64)]):
-        inp = inputs.make_inputs(M, routing, W, 131 + ci)
-        assert same(run(new, inp, g, 128), run(ref, inp, g, 128)), (feat, M, routing, g)
-    assert new.retries == 0 and new.fallbacks == 0
-
-
-@pytest.mark.parametrize("feat", [True, ("sl",)])
+@pytest.mark.parametrize("feat", [True])
 def test_bits_q15(dsv3_w, feat):
     """The pair-packed half-size slab (slab_q15) in a block layout: the same bits as slab_q15 on the row-major slab
     (True: the stores of two adjacent slots carry whole 128 B row records, as the fp32 stores of a pair of blocks do)."""

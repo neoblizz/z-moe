@@ -19,22 +19,15 @@ Under an expert mask that enables at most half of the experts (an expert-paralle
 shard sees about k nl / E routes per token, has fewer tiles than workgroups, and every tile is K-split; the best
 height then follows the square root of the shard's expected rows (masked_tile_height below).  Unmasked calls are not
 affected.
-
-fit_on=True (ZMoeConfig.fit_on; OFF by default): the tile height is picked ON THE DEVICE, per call, from the
-routing: the smallest of 16, 32, .. BM rows whose tiles fit the grid.  The host then only picks a build that can run
-the heights the call may need (tile_height below: by default the plain rule's height for the sorter plan, so the
-device only goes down from it; BM 32 for the token plan); a short tile is swept with the short build's LDS layout.
-That removes the knife edge of the rule above (one tile more than workgroups: +7 % at M 256 uniform, +14 to +18 % at
-M 256 real routing, +3 to +10 % at M 1024).
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
 
-from zmoe.kernel.zmoe import DMAX, ZMoe, ZMoeConfig
+from zmoe.kernel.zmoe import ZMoe, ZMoeConfig
 
-SLAB_FLAGS = ("slab_q15", "slab_f16", "slab_bf16")  # half-precision pair-packed slab: off by default
+SLAB_FLAGS = ("slab_q15",)  # half-precision pair-packed slab: off by default
 PACK_LINE = 512  # an op with a packed slab: the calls of M H > PACK_LINE CUS run the packed build (M >= 19 on DeepSeek-V3)
 # ZMoeOp(fast=True): the calls of M H > FAST_LINE CUS run the fast builds, the others the build of fast=False.  A constant
 # of its own: M >= 27 on DeepSeek-V3 with 256 CUs (26 x 7168 / 256 = 728 <= 736 < 756 = 27 x 7168 / 256).  Held timing,
@@ -152,11 +145,10 @@ class ZMoeOp:
     The measurements behind these rules are in docs/03-the-kernel.md and docs/06-experiments.md.
     """
 
-    def __init__(self, H, I, E, K, w_dtype="bf16", Wg=None, Wu=None, W2=None, packed=None, check=True, alloc=None, mask_tokens="routed", fit_num=4, **cfg_kw):  # noqa: E741
+    def __init__(self, H, I, E, K, w_dtype="bf16", Wg=None, Wu=None, W2=None, packed=None, check=True, alloc=None, mask_tokens="routed", **cfg_kw):  # noqa: E741
         assert mask_tokens in ("routed", "all"), mask_tokens
         self.mask_tokens = mask_tokens
         self._nl = (None, None, None)  # (key of the last mask tensor, its enabled count, the tensor)
-        self.fit_num = fit_num  # fit_on only: headroom of the build's height over the plain rule, in halves (tile_height)
         self.kw = dict(H=H, I=I, E=E, K=K, w_dtype=w_dtype, **cfg_kw)
         self.alloc = alloc  # see ZMoe: nbytes -> uint8 arena for the work buffers of a build (None: torch allocations)
         self.top = 128 if w_dtype == "fp4" else 64
@@ -184,33 +176,11 @@ class ZMoeOp:
         more shards); a mask that keeps more than half is treated as an unmasked call.  The switch at one half is
         NOT validated: one measurement, on power-of-two M, found the unmasked rule as good or better at 192 / 224 /
         255 of 256 enabled experts; a second, on M 200 to 3000, found the shard rule better at 192 (1.6 % mean
-        regret against 8.8 %) and the two about equal at 224.  We left it open.  With fit_on the shard rule's height
-        is the build's height as well (the device may then lay shorter tiles); that combination is tested for
-        correctness only, not timed."""
+        regret against 8.8 %) and the two about equal at 224.  We left it open."""
         if nl is not None and 2 * nl <= self.kw["E"]:
             return masked_tile_height(M, self.kw["K"], self.kw["E"], nl, self.top, self.mask_tokens)
         K, E, cus = self.kw["K"], self.kw["E"], self.kw.get("CUS", 256)
-        if not self.kw.get("fit_on"):
-            return tile_height(M, K, E, self.top, cus)
-        # fit_on: the device picks the tile height (16 .. BM rows: the smallest whose tiles fit the grid),
-        # so the host only picks a build that can run it:
-        #   sorter plan (M > 256): the smallest power of two >= (fit_num / 2) M K / max(E, CUS).  fit_num = 4 (default)
-        #     is the plain rule's height: the device then only goes DOWN from it, to the smallest height whose tiles
-        #     fit the grid (16-row tiles at M 300 real routing, 32-row at M 1024 balanced, 64-row at M 2048 balanced).
-        #     5 adds a quarter of headroom (one height taller at M 410 to 512 and 820 to 1024 on DeepSeek-V3, where
-        #     the rule's height can exceed the grid on real routing, so the device also goes UP), 8 is "always one
-        #     height above".  Measured on the first system: the taller build costs 1.0 to 1.2 % wherever its own
-        #     height is not needed (M 384 with 8; M 512 real with 5 or 8) and the up-move gains 0.5 to 1.6 % at M 1024
-        #     real.
-        #   token plan (M <= 256): BM 32, or BM 16 (its route plan and one-row sweeps) while the 16-row tiles of M
-        #     tokens cannot exceed the grid at all.
-        if M > DMAX:
-            bm, d = 16, max(E, cus)
-            while bm < self.top and 2 * bm * d < self.fit_num * M * K:
-                bm *= 2
-            return bm
-        r = M * K
-        return 32 if min(E, r) + (r - min(E, r)) // 16 > cus else 16
+        return tile_height(M, K, E, self.top, cus)
 
     def enabled(self, mask):
         """Enabled experts of an expert mask (None without one); read once per mask tensor version, like the op's

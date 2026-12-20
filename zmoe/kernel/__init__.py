@@ -20,8 +20,11 @@ rest of the `zmoe` package works with CPU torch alone.
     ref.py      the fp64 reference of the formula with split gate / up weights
     checks/     static checks of a build's final ISA; checks/guard.py runs them before the first launch of a build
 
-The kernel is published as it was measured: the code is that of the last measured state. Comments and docstrings were
-rewritten, and one constant of a cost model that only the tests use (cut.model_physical) is written as its value.
+The kernel compiles to the instructions that were measured.  Against the measured source, comments and docstrings
+were rewritten, one constant of a cost model that only the tests use (cut.model_physical) is written as its value, the
+one source file was split into the modules above, and the switches of experiments that no build uses were removed.
+None of that changes the final instruction listing of a build of the default op or of the fast variant.
+benchmarks/check_build.py prints the md5 of each listing, and benchmarks/README.md has the values.
 Callers start from zmoe.MoEFFN or zmoe.moe_ffn (docs/05-using-it.md); ZMoeOp is the layer below them. The torch layer
 installs the guard before it makes its first build. ZMoeOp and ZMoe do not: when you use them directly, call
 zmoe.kernel.checks.guard.install() first.

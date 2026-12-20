@@ -162,9 +162,9 @@ def test_default_where_the_build_takes_it():
             f = ZMoeConfig(BM=bm, w_dtype=dt, fast=True, **kw)  # not a field of the preset: the default's value in every fast build
             assert f.hot_even is takes and "hot_even" not in f._fast_fields() and ZMoeConfig(BM=bm, w_dtype=dt, fast=True, hot_even=False, **kw).hot_even is False
             assert dataclasses.replace(c) == c and dataclasses.replace(c, hot_even=False) == off  # a copy names every field
-    # where the build cannot take it the default is off: no one-launch plan, another plan tail, a cost model whose tiles are not near-equal
+    # where the build cannot take it the default is off: no one-launch plan, a cost model whose tiles are not near-equal
     fp = dict(kw, w_dtype="fp4")
-    assert ZMoeConfig(BM=64, plan_one=False, **fp).hot_even is False and ZMoeConfig(BM=64, chain_on=True, **fp).hot_even is False and ZMoeConfig(BM=64, fit_on=True, **fp).hot_even is False
+    assert ZMoeConfig(BM=64, plan_one=False, **fp).hot_even is False
     assert ZMoeConfig(BM=64, lock_on=True, **fp).hot_even is True and ZMoeConfig(BM=64, **dict(fp, E=384)).hot_even is False  # (a workgroup per expert: E <= 256)
     assert ZMoeConfig(BM=64, **dict(fp, I=256)).hot_even is False and ZMoeConfig(BM=32, **dict(fp, I=256)).hot_even is True  # a TP8 shard: its 32-row build only
 
@@ -178,8 +178,6 @@ def test_builds_that_take_it():
             assert bool(c.HOT) == (bm >= 32) and bool(c.HOT and ZC.hot_ok(c.nm, c.U, m)) == (bm in (32, 64)), (dt, bm)
             assert not c.GAP or ZMoeConfig(BM=bm, w_dtype=dt, hot_even=False, **kw).GAP  # the compute kernel's switches are the base's
     assert not ZMoeConfig(BM=64, w_dtype="fp4", hot_even=True, plan_one=False, **kw).HOT  # the one-launch plan lays it
-    for f in ("chain_on", "fit_on"):
-        assert not ZMoeConfig(BM=64, w_dtype="fp4", hot_even=True, **dict(kw, **{f: True})).HOT, f
     assert ZMoeConfig(BM=64, w_dtype="fp4", hot_even=True, lock_on=True, **kw).HOT and ZMoeConfig(BM=64, w_dtype="fp4", hot_even=True, fast=True, **kw).HOT
     assert not ZC.hot_ok(4, 4, ZC.model(7168, 0.53125, 4))  # a TP8 shard (4 units a tile): tiles not near-equal, the base's plan
 

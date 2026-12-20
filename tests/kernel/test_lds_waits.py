@@ -60,6 +60,9 @@ def same(a, b):
 def test_config():
     c = ZMoeConfig(BM=128, w_dtype="fp4", **S)
     assert c.lds_sync and c.sr_sync and c.ring_sync and c.wskew == () and c.xdbg == ()
+    for gone in (("w0",), ("lg",), ("fw_post",), ("fw_none",), ("fthr",)):  # debug values that are not in the kernel any more
+        with pytest.raises(AssertionError, match="xdbg ="):
+            ZMoeConfig(BM=128, w_dtype="fp4", xdbg=gone, **S)
 
 
 # ------------------------------------------------------------------------------------------- the static guard

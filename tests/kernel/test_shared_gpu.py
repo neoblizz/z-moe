@@ -57,8 +57,6 @@ def test_share_n_config():
     for n in (2, 4, 8, 16):  # n launches: their waiting reducers never fill the 32 CUs of an XCD
         assert n * (ZMoeConfig(share_n=n, **kw).rcap // 8) <= 31
     with pytest.raises(AssertionError):
-        ZMoeConfig(share_n=2, chain_on=True, **kw)
-    with pytest.raises(AssertionError):
         ZMoeConfig(share_n=0, **kw)
 
 

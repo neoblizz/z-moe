@@ -62,7 +62,7 @@ def test_config():
     f = ZMoeConfig(BM=128, w_dtype="fp4", frontier=True, **S)
     assert f.PBITS == 7 and f.EMAX == 2**24 - 1 and f.NRB == 32 and f.slab_bytes == c.slab_bytes and f.lds_bytes == c.lds_bytes
     assert ZMoeConfig(H=256, I=512, E=8, K=2, frontier=True).PBITS == 3
-    for bad in (dict(chain_on=True), dict(fit_on=True), dict(slab_q15=True), dict(bal_fb=True), dict(dump_h=True)):
+    for bad in (dict(slab_q15=True), dict(dump_h=True)):
         with pytest.raises(AssertionError):
             ZMoeConfig(BM=64, w_dtype="fp4", frontier=True, **S, **bad)
     with pytest.raises(AssertionError):

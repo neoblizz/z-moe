@@ -429,9 +429,6 @@ def test_flag_default_and_builds():
     assert ZMoeConfig(H=7168, I=2048, E=256, K=8, BM=128, w_dtype="fp4", lock_on=True).LOCK
     assert not ZMoeConfig(H=7168, I=2048, E=256, K=8, BM=16, w_dtype="fp4", lock_on=True).LOCK  # no row pieces in one-block tiles
     assert not ZMoeConfig(H=7168, I=2048, E=256, K=8, BM=64, w_dtype="fp4", lock_on=True).GAP  # the compute kernel is the default build's
-    for bad in (dict(chain_on=True), dict(fit_on=True)):
-        with pytest.raises(AssertionError):
-            ZMoeConfig(H=7168, I=2048, E=256, K=8, BM=64, w_dtype="fp4", lock_on=True, **bad)
     with pytest.raises(AssertionError):
         ZMoeConfig(H=7168, I=2048, E=512, K=8, BM=64, w_dtype="fp4", lock_on=True)
 

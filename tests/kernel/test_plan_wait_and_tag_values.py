@@ -189,27 +189,6 @@ def test_combined_lock(dsv3, name, kw):
     assert locked > 0 and new.retries == 0 and lop.retries == 0
 
 
-def test_combined_s1_kbytes(dsv3):
-    """kbytes sweeps the narrow gate / up passes with the wavefronts splitting K (other last bits than the tag); the S1
-    schedule changes no bit: S1 + kbytes has the bits of the kbytes-only op, inside the fp64 tolerance."""
-    W, mk, ref = dsv3
-    kop, new = mk(kbytes=True), mk(kbytes=True, shadow=S1)
-    moved = 0
-    for ci, (M, routing, bm) in enumerate([(64, "replay:decode", 16), (300, "uniform", 32), (512, "replay:prefill", 32)]):
-        inp = inputs.make_inputs(M, routing, W, 700 + ci)
-        fp = inp.reference()
-        assert new.build(bm).cfg.KB and kop.build(bm).cfg.KB and new.build(bm).cfg.shadow == S1
-        for g in GRIDS:
-            yk = run(kop, inp, g, bm)
-            for _ in range(2):
-                y = run(new, inp, g, bm)
-                m = inputs.compare(y, fp)
-                assert not m["nan"] and m["n_bad"] == 0 and new.status() == 0, (M, routing, g, m)
-                assert same(y, yk), (M, routing, g, bm)
-            moved += not same(yk, run(ref, inp, g, bm))
-    assert moved > 0 and new.retries == 0 and kop.retries == 0, "kbytes took none of its passes: the points test nothing"
-
-
 # ------------------------------------------------------------------------------------------- 3. the tagged kernel
 def test_old_values_are_the_tagged_kernel():
     """The four old values passed explicitly: the compute kernel of each of the 7 default builds is the final ISA of the
@@ -239,7 +218,7 @@ def test_default_is_the_measured_set():
         # register; no argument gaps anywhere; the old values name the tagged kernel, which has neither
         assert d.ZR == ((dt, bm) == ("fp4", 64)) and not d.GAP and d.zreg is None, (dt, bm)
         assert not ZMoeConfig(BM=bm, w_dtype=dt, **F.S, zreg=False).ZR and not ZMoeConfig(BM=bm, w_dtype=dt, **F.S, **OLD).ZR
-    # where a member cannot be: the frontier (chain seams, a debug dump of h) is left out, the rest stays
-    for kw in (dict(chain_on=True), dict(dump_h=True)):
+    # where a member cannot be: the frontier (a debug dump of h) is left out, the rest stays
+    for kw in (dict(dump_h=True),):
         d = ZMoeConfig(BM=64, w_dtype="fp4", **F.S, **kw)
         assert d.frontier is False and d.shadow == S1 and d.SBF == ("sl32", "pr"), kw

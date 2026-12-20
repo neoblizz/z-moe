@@ -21,7 +21,6 @@ from zmoe.kernel.op import ZMoeOp
 pytestmark = pytest.mark.gpu
 
 inputs.SHAPES.setdefault("gm_small", (128, 8, 256, 512))  # E, K, H, I
-GS = [1, 2, 7, 64, 255, 256, 257, None]
 
 
 def nan_y(M, H):
@@ -47,16 +46,19 @@ def small():
 
 def test_defaults():
     f = {x.name: x.default for x in dataclasses.fields(Z.ZMoeConfig)}
-    for off in ("bal_on", "bal_fb", "bal_col", "zpin", "fit_on", "chain_on", "ksplit_on", "pass_cut", "slab_f16", "slab_q15", "slab_bf16"):
+    for off in ("pass_cut", "slab_q15"):
         assert f[off] is False, off
     assert f["share_n"] == 1 and f["arg_gap"] is None and f["dup_check"] is True and Z.ZMoe.sorter_fix is True
     c = Z.ZMoeConfig(H=7168, I=2048, E=256, K=8, BM=128, w_dtype="fp4")
-    assert c.DUP and not c.GAP and c.rcap == c.CUS  # the default: duplicate check on, no argument gaps, a reducer per CU
-    b = Z.ZMoeConfig(H=7168, I=2048, E=256, K=8, BM=128, w_dtype="fp4", chain_on=True, bal_on=True)
-    assert b.GAP and not b.DUP  # a bal_on build: gaps, its own plan kernel: no duplicate check
+    assert c.DUP and not c.GAP and c.rcap == c.CUS and c.lds_bytes == Z.LDS_LIMIT and c.stall == ()  # the default: duplicate check on, no argument gaps, a reducer per CU, the whole LDS, no delayed workgroup
     assert Z.ZMoeConfig(H=7168, I=2048, E=256, K=8, BM=128, w_dtype="fp4", share_n=2).rcap == 120
-    with pytest.raises(AssertionError):
-        Z.ZMoeConfig(H=7168, I=2048, E=256, K=8, BM=128, w_dtype="fp4", chain_on=True, share_n=2)
+    # The eleven experiment flags that were removed are not fields: naming one is a TypeError, also with the value it
+    # had by default.
+    was = dict(ksplit_on=False, chain_on=False, slab_f16=False, slab_bf16=False, fit_on=False, zpin=False, bal_on=False, bal_fb=False, bal_col=False, pad=0, kbytes=False)
+    for gone, default in was.items():
+        assert gone not in f, gone
+        with pytest.raises(TypeError, match=gone):
+            Z.ZMoeConfig(H=7168, I=2048, E=256, K=8, BM=128, w_dtype="fp4", **{gone: default})
 
 
 @pytest.mark.parametrize("bm", [16, 64])
@@ -150,21 +152,3 @@ def test_sorter_copy_is_private():
     assert stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077, oct(st.st_mode)
     src = open(mod.__file__).read()
     assert src.count(ZS.FIX) == 1 and "p23_kernel_zfix" in src
-
-
-@pytest.mark.parametrize("flags", [dict(bal_on=True), dict(bal_on=True, bal_col=True, bal_fb=True)])
-def test_bal_builds_with_gaps_and_id_check(small, flags):
-    """The equal-time builds with the argument gaps and the expert-id check: every g of the goal matrix, sorter plan, against the fp64 reference; repeated calls."""
-    W, pk = small
-    cfg = Z.ZMoeConfig(H=W.H, I=W.I, E=W.E, K=W.K, BM=16, w_dtype="fp4", chain_on=True, **flags)
-    assert cfg.GAP and not cfg.DUP
-    op = Z.ZMoe(cfg, packed=pk)
-    for M, routing in ((300, "uniform"), (1024, "zipf"), (512, "balanced")):
-        inp = inputs.make_inputs(M, routing, weights=W, seed=5)
-        ref = inp.reference()
-        for g in GS:
-            for _ in range(3):
-                y = op(inp.x, inp.topk_ids, inp.topk_w, g=g, y=nan_y(M, W.H))
-                assert op.status() == 0
-                close(inp, y, ref)
-    assert op.retries == 0

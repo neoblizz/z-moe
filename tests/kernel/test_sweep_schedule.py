@@ -53,7 +53,7 @@ def test_s1_config():
     assert {f.name: f.default for f in dataclasses.fields(ZMoeConfig)}["shadow"] is None  # None = S1: on by default
     assert ZMoeConfig(BM=128, w_dtype="fp4", **S).shadow == S1
     assert ZMoeConfig(BM=128, w_dtype="fp4", shadow=S1, **S).shadow == S1
-    for bad in (("u2",), ("st", "rd", "u2"), SHADOW + ("lw",), SHADOW + ("bw", "fl"), SHADOW + ("sp",), S1 + ("zz",)):
+    for bad in (("u2",), ("st", "rd", "u2"), SHADOW + ("lw",), SHADOW + ("bw", "fl"), SHADOW + ("sp",), S1 + ("zz",), S1 + ("re",)):  # ("re": a feature that is not in the kernel any more)
         with pytest.raises(AssertionError):
             ZMoeConfig(BM=128, w_dtype="fp4", shadow=bad, **S)
 

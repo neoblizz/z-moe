@@ -80,7 +80,7 @@ def test_dp1_where_it_applies():
         if not d.NLG:  # a build without the gated chain cannot take the flag: that form of the chain is not built
             with pytest.raises(AssertionError, match="dp1 needs the gated chain"):
                 Z.ZMoeConfig(**kw, dp1=True)
-    for kw in (dict(nla=False), dict(nla=True), dict(nla=()), dict(ksplit_on=True), dict(kbytes="gate1"), dict(kbytes="gate")):
+    for kw in (dict(nla=False), dict(nla=())):
         assert Z.ZMoeConfig(**base, BM=16, **kw).dp1 is False and not Z.ZMoeConfig(**base, BM=16, **kw).NLG, kw
         with pytest.raises(AssertionError, match="dp1 needs the gated chain"):
             Z.ZMoeConfig(**base, BM=16, dp1=True, **kw)
@@ -120,7 +120,7 @@ def chain_taken(op, inp, g):
     rows = torch.bincount(inp.topk_ids.flatten().long(), minlength=c.E)
     tiles = int(((rows + c.BM - 1) // c.BM).sum().item())
     ge = Z.grid_rule(tiles, c.U, c.CUS, c.CUS, c.SEAM) if g is None else max(1, min(g, tiles * c.U))
-    return bool(Z.kb_gate(tiles * c.U, ge, 1)) and bool((rows == 1).any().item())
+    return bool(Z.kb_gate(tiles * c.U, ge)) and bool((rows == 1).any().item())
 
 
 @pytest.mark.parametrize("g", GS)

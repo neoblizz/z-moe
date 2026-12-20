@@ -22,8 +22,8 @@ from flydsl.expr.typing import T
 from zmoe.kernel import cut as ZC
 from zmoe.kernel import sorter as ZS
 from zmoe.kernel.config import (
-    AUXF, CUT_HDR, FLAG_STRIDE, P1_DUMP, P1_LDS, P1_MESH, P1_S1, P1_S1B, P1_S2, P1_STRIDE, P1_TN, P1_X, TW_SH,
-    ZMoeConfig, cut_tw, fit_low_model, mask_words,
+    AUXF, CUT_HDR, P1_DUMP, P1_LDS, P1_MESH, P1_S1, P1_S1B, P1_S2, P1_STRIDE, P1_TN, P1_X, TW_SH,
+    ZMoeConfig, cut_tw, mask_words,
 )  # fmt: skip
 from zmoe.kernel.dsl import OOB, TICKS_PER_S, bld, bst, lds_ld, lds_st, now, rsrc, uni, v4i, wait_lgkm0
 
@@ -71,12 +71,6 @@ def compile_plan_tail(cfg: ZMoeConfig, model=None, one=False, p1kt=False, p1skew
         return L if ONE else rsrc(sorted_ids, nv0 * i32(4))
     CB = [ZC.cost_blocks(n, U, model) for n in range(1, nm + 1)]
     SK = [ZC.snap_k(n, U, model) for n in range(1, nm + 1)]
-    CHN = cfg.chain_on  # chain seams: the plan decides per call (kernel/cut.py: chain_ok) and names every tile's owner
-    DB = [ZC.lump_blocks(n, U, model) for n in range(1, nm + 1)]
-    CHK = int(model.chain_k)
-    NCPT = [cfg.ncp(n) for n in range(1, nm + 1)]
-    COLP = cfg.bal_col
-    assert not CHN or CB[0] >= 2
     FLAT, SNAP_S = int(model.flat), int(model.snap_s)
     sel = lambda c, a, b: c.select(a, b)  # noqa: E731
 
@@ -86,16 +80,6 @@ def compile_plan_tail(cfg: ZMoeConfig, model=None, one=False, p1kt=False, p1skew
         for j in range(nm):
             c = (n == i32(j + 1)).select(i32(CB[j]), c)
             sk = (n == i32(j + 1)).select(i32(SK[j]), sk)
-        if CHN:  # the tile's lump
-            dl = i32(1)
-            for j in range(nm):
-                dl = (n == i32(j + 1)).select(i32(DB[j]), dl)
-            if cfg.bal_on:  # ... and the column passes of its down projection
-                ncp = i32(NCPT[0])
-                for j in range(nm):
-                    ncp = (n == i32(j + 1)).select(i32(NCPT[j]), ncp)
-                return c, sk, dl, ncp
-            return c, sk, dl
         return c, sk
 
     @flyc.jit
@@ -156,20 +140,12 @@ def compile_plan_tail(cfg: ZMoeConfig, model=None, one=False, p1kt=False, p1skew
             th = same.select(i32(0), ZC.snap_dist(C, ge, sk, SNAP_S, fx.min, i32))
             lo, hi = ZC.cdiv(P * ge, Cd, i32), ZC.cdiv((P + c) * ge, Cd, i32)
             a_lo, a_hi = i32(-1), i32(-1)
-            own = lo - i32(1)  # chain seams: the rank that holds the tile's lump (no cut does: the rank in front of the first)
-            if const_expr(CHN):  # chain seams: the kind of this tile's cuts (not with the count line: whole tiles)
-                dl, c2 = cs[2], fx.max(c, i32(2))
-                kind = ZC.chain_kind(hi - lo, lo * C - P * ge, c2, dl, ge, C, CHK, fx.min, i32) & (t < nt) & (flat.select(i32(1), i32(0)) == i32(0))
             i = i32(0)
             while i < NW:
                 w = lo + i
                 inw = ok & (w < hi)
                 a = ZC.cut_in_tile(w * C - P * ge, fx.max(c, i32(1)), ge, i32(U), th, sel, i32)
                 cword = t * i32(U) + a
-                if const_expr(CHN):
-                    ac, km, o = ZC.chain_cut(w * C - P * ge, c2, dl, ge, i32(U), C, ((w + i32(1)) >= hi).select(i32(1), i32(0)), sel, fx.min, i32)
-                    cword = kind.select((t * i32(U) + ac) | (km << i32(ZC.CM_SH)), cword)
-                    own = (inw & (o != i32(0))).select(w, own)
                 bst(cword, rc, inw.select((i32(CUT_HDR) + w) * i32(4), i32(OOB)), AUXF)
                 a_lo = (inw & (i == i32(0))).select(a, a_lo)
                 a_hi = inw.select(a, a_hi)
@@ -177,8 +153,6 @@ def compile_plan_tail(cfg: ZMoeConfig, model=None, one=False, p1kt=False, p1skew
             wf = (a_lo == i32(0)).select(lo, lo - i32(1))
             wl = (a_hi == i32(U)).select(hi - i32(2), hi - i32(1))
             word = wf | ((wl - wf + i32(1)) << i32(TW_SH))
-            if const_expr(CHN):  # a chain tile: one slab, its owner's
-                word = kind.select(own | i32(1 << TW_SH), word)
             bst(word, rc, ok.select((two + t) * i32(4), i32(OOB)), AUXF)
             P = P + c
             k = k + i32(1)
@@ -271,300 +245,8 @@ def compile_plan_tail(cfg: ZMoeConfig, model=None, one=False, p1kt=False, p1skew
             P = P + c
             k = k + i32(1)
 
-    # ---- equal-TIME shares (ZMoeConfig.bal_on; kernel/cut.py bal_*): the cut table with the ideal cut of
-    #      rank w weighted by the factor of its XCD, x_w = C A(w) / A(ge); always the cut by work (no count line),
-    #      chain seams by the rule above.  bal_fb: first the factors are moved by the busy words of the previous launch.
-    BAL, BALFB = cfg.bal_on, cfg.bal_on and cfg.bal_fb
-
-    @flyc.jit
-    def cut_table_bal(L, tid, nv0, M, g, sorted_ids, cuts, bal, flags, cap):
-        nt = nv0 // i32(BM)
-        rsid = rsrc(sorted_ids, nv0 * i32(4))
-        two = i32(cut_tw(1)) + g - i32(1)
-        rc = rsrc(cuts, (two + nt) * i32(4))
-        rb = rsrc(bal, i32(ZC.BAL_WORDS * 4))
-        CH = (nt + i32(255)) // i32(256)
-        t0 = tid * CH
-        k = i32(0)
-        mine, cmx = i32(0), i32(0)
-        while k < CH:
-            c = cost_of(rsid, t0 + k, nt, M)[0]
-            mine = mine + c
-            cmx = fx.max(cmx, c)
-            k = k + i32(1)
-        lds_st(L, tid * i32(4), mine)
-        lds_st(L, i32(1024) + tid * i32(4), cmx)
-        if const_expr(BALFB):
-            # the busy words of the previous launch: thread tid reads those of the launch ids tid, tid + 256, .. (all
-            # on XCD tid % 8) and clears them (a plan with no launch behind it must not be counted twice)
-            rfl = rsrc(flags, (cap + cap + i32(1)) * i32(FLAG_STRIDE))
-            sb, nb = i32(0), i32(0)
-            j = tid
-            while j < g:
-                bo = (cap + i32(1) + j) * i32(FLAG_STRIDE)
-                bw = i32(bld(rfl, bo, T.i32, AUXF))
-                sb = sb + (bw >> i32(4))  # 160 ns units: the sum of an XCD stays far below 2^31
-                nb = nb + (bw != i32(0)).select(i32(1), i32(0))
-                bst(i32(0), rfl, bo, AUXF)
-                j = j + i32(256)
-            lds_st(L, i32(2048) + tid * i32(4), sb)
-            lds_st(L, i32(3072) + tid * i32(4), nb)
-        wait_lgkm0()
-        gpu.barrier()
-        before, C, cmax = i32(0), i32(0), i32(0)
-        SBX, NBX = [i32(0)] * 8, [i32(0)] * 8
-        j = i32(0)
-        while j < i32(256):
-            vs = fx.Vector(lds_ld(L, j * i32(4), v4i(), 16))
-            vm = fx.Vector(lds_ld(L, i32(1024) + j * i32(4), v4i(), 16))
-            for q in range_constexpr(4):
-                before = before + ((j + i32(q)) < tid).select(i32(vs[q]), i32(0))
-                C = C + i32(vs[q])
-                cmax = fx.max(cmax, i32(vm[q]))
-            if const_expr(BALFB):
-                vb = fx.Vector(lds_ld(L, i32(2048) + j * i32(4), v4i(), 16))
-                vn = fx.Vector(lds_ld(L, i32(3072) + j * i32(4), v4i(), 16))
-                up = (j & i32(4)) != i32(0)
-                for q in range_constexpr(4):
-                    SBX[q] = SBX[q] + up.select(i32(0), i32(vb[q]))
-                    SBX[q + 4] = SBX[q + 4] + up.select(i32(vb[q]), i32(0))
-                    NBX[q] = NBX[q] + up.select(i32(0), i32(vn[q]))
-                    NBX[q + 4] = NBX[q + 4] + up.select(i32(vn[q]), i32(0))
-            j = j + i32(4)
-        C, cmax = uni(C), uni(cmax)
-        z = tid == i32(0)
-        st0 = fx.Vector(bld(rb, i32(0), v4i(), AUXF))
-        st1 = fx.Vector(bld(rb, i32(16), v4i(), AUXF))
-        st2 = fx.Vector(bld(rb, i32(32), v4i(), AUXF))
-        st3 = fx.Vector(bld(rb, i32(48), v4i(), AUXF))
-        phi = [uni(st0[q]) for q in range(4)] + [uni(st1[q]) for q in range(4)]
-        if const_expr(BALFB):
-            # previous-launch feedback: mean busy time of every XCD -> its factor is multiplied by (mean of the 8 / its
-            # own) ^ gain when it is further than the dead band from 1.  fp32: the factors are data, not the cut.
-            gain, dead, upd, glast = uni(st2[0]), uni(st2[1]), uni(st2[2]), uni(st3[0])
-            SBX, NBX = [uni(v) for v in SBX], [uni(v) for v in NBX]
-            valid = glast == g
-            ms, msum = [], fx.Float32(0.0)
-            for q in range_constexpr(8):
-                valid = valid & (NBX[q] > i32(0))
-                mq = SBX[q].to(fx.Float32) / fx.max(NBX[q], i32(1)).to(fx.Float32)
-                ms.append(mq)
-                msum = msum + mq
-            mbar = msum * fx.Float32(0.125)
-            gf = gain.to(fx.Float32) * fx.Float32(1.0 / 256.0)
-            dmax, nphi, moved, fsum = i32(0), [], i32(0), fx.Float32(0.0)
-            for q in range_constexpr(8):
-                rho = mbar / fx.max(ms[q], fx.Float32(1.0)) - fx.Float32(1.0)
-                ad = (rho < fx.Float32(0.0)).select(fx.Float32(0.0) - rho, rho)
-                adi = fx.Float32(fx.min(ad, fx.Float32(1.0)) * fx.Float32(65536.0)).to(fx.Int32)
-                mv = valid & (adi > dead)
-                pf = phi[q].to(fx.Float32)
-                pf = mv.select(pf * (fx.Float32(1.0) + rho * gf), pf)
-                nphi.append(pf)
-                fsum = fsum + pf
-                moved = moved | mv.select(i32(1), i32(0))
-                dmax = fx.max(dmax, valid.select(adi, i32(0)))
-            # the factors keep the mean 1.0 (only their ratios enter the cut; without this the mean drifts to the clamp)
-            fsc = fx.Float32(8.0 * ZC.BAL_SC) / fx.max(fsum, fx.Float32(1.0))
-            phi = [uni((moved != i32(0)).select(fx.Float32(fx.roundeven(nphi[q] * fsc)).to(fx.Int32), phi[q])) for q in range(8)]
-            bst(fx.Vector.from_elements(phi[:4], fx.Int32), rb, z.select(i32(0), i32(OOB)), AUXF)
-            bst(fx.Vector.from_elements(phi[4:], fx.Int32), rb, z.select(i32(16), i32(OOB)), AUXF)
-            bst(upd + uni(moved), rb, z.select(i32(4 * ZC.BAL_UPD), i32(OOB)), AUXF)
-            bst(uni(dmax), rb, z.select(i32(4 * ZC.BAL_DEV), i32(OOB)), AUXF)
-            bst(g, rb, z.select(i32(4 * ZC.BAL_G), i32(OOB)), AUXF)
-        phi = [fx.min(i32(ZC.BAL_HI), fx.max(i32(ZC.BAL_LO), v)) for v in phi]
-        same = nt * cmax == C
-        ge = ZC.workers(g, C, cmax, i32(U), fx.max, fx.min, i32)
-        Cd = fx.max(C, i32(1))
-        wok = ZC.bal_ok(C, cmax, ge, i32(U), i32)
-        r0 = ZC.bal_r0(phi, wok & ((ge % i32(8)) == i32(0)) & (g <= i32(cfg.CUS)), sel, i32, COLP)
-        Xc, Xl = ZC.bal_x(ZC.bal_rotate(phi, r0, sel, i32), C, ge, wok, sel, fx.min, fx.max, i32, COLP)
-        Xc, Xl = [uni(v) for v in Xc], [uni(v) for v in Xl]
-        bst(fx.Vector.from_elements([ge, g, i32(16) | (r0 << i32(5)), C], fx.Int32), rc, z.select(i32(0), i32(OOB)), AUXF)
-        bst(nt * i32(U), rc, z.select((i32(CUT_HDR) + ge) * i32(4), i32(OOB)), AUXF)
-        bst(i32(0), rc, (z if COLP else (z & (nt == i32(0)))).select(i32(CUT_HDR * 4), i32(OOB)), AUXF)
-        EB = i32(1 if COLP else 0)  # bal_col: a cut on a tile boundary belongs to the tile in front of it (kernel/cut.py bal_table)
-        NW = (cmax * ge * i32(5)) // (Cd * i32(4)) + i32(2)  # ideal cuts inside one tile, at most (a share is at least 0.8 C / ge)
-        P = before
-        k = i32(0)
-        while k < CH:
-            t = t0 + k
-            ok = t < nt
-            cs = cost_of(rsid, t, nt, M)
-            c, sk, dl = cs[0], cs[1], cs[2]
-            th = same.select(i32(0), ZC.snap_dist(C, ge, sk, SNAP_S, fx.min, i32))
-            lo = ZC.bal_inv(P * ge + EB, Xc, Xl, C, ge, sel, fx.min, fx.max, i32)
-            hi = ZC.bal_inv((P + c) * ge + EB, Xc, Xl, C, ge, sel, fx.min, fx.max, i32)
-            a_lo, a_hi = i32(-1), i32(-1)
-            own = lo - i32(1)
-            c2 = fx.max(c, i32(2))
-            kind = ZC.chain_kind(hi - lo, ZC.bal_pos(lo, Xc, Xl, C, ge, sel, i32) - P * ge, c2, dl, ge, C, CHK, fx.min, i32) & (t < nt)
-            i = i32(0)
-            xw = ZC.bal_pos(lo, Xc, Xl, C, ge, sel, i32)
-            while i < NW:
-                w = lo + i
-                inw = ok & (w < hi)
-                xn = ZC.bal_pos(w + i32(1), Xc, Xl, C, ge, sel, i32)
-                D = xw - P * ge
-                a = ZC.cut_in_tile(D, fx.max(c, i32(1)), ge, i32(U), th, sel, i32)
-                ac, km, o = ZC.chain_cut(D, c2, dl, ge, i32(U), xn - xw, ((w + i32(1)) >= hi).select(i32(1), i32(0)), sel, fx.min, i32)
-                if const_expr(COLP):
-                    km, o = ZC.col_cut(D, c2, dl, ge, cs[3], km, o, (hi - lo) == i32(1), sel, fx.min, i32)
-                cword = kind.select((t * i32(U) + ac) | (km << i32(ZC.CM_SH)), t * i32(U) + a)
-                own = (inw & (o != i32(0))).select(w, own)
-                bst(cword, rc, inw.select((i32(CUT_HDR) + w) * i32(4), i32(OOB)), AUXF)
-                a_lo = (inw & (i == i32(0))).select(a, a_lo)
-                a_hi = inw.select(a, a_hi)
-                xw = xn
-                i = i + i32(1)
-            wf = (a_lo == i32(0)).select(lo, lo - i32(1))
-            wl = (a_hi == i32(U)).select(hi - i32(2), hi - i32(1))
-            word = kind.select(own | i32(1 << TW_SH), wf | ((wl - wf + i32(1)) << i32(TW_SH)))
-            bst(word, rc, ok.select((two + t) * i32(4), i32(OOB)), AUXF)
-            P = P + c
-            k = k + i32(1)
-
-    LVT = cfg.LVT
-    low = fit_low_model(cfg, model)
-    CBL = [ZC.cost_blocks(n, U, low) for n in range(1, nm + 1)]
-    SKL = [ZC.snap_k(n, U, low) for n in range(1, nm + 1)]
-    # LDS of the plan tail: 4 KiB (a 16 B cell per lane); cfg.fit: + 16 group cells of 32 B and a 32 B dump cell per lane
-    PS_G, PS_D = 4096, 4096 + 512
-    PLS = fx.struct(type("PlanShared", (), {"__annotations__": {"buf": fx.Array[fx.Int8, 4096 + (512 + 256 * 32 if cfg.fit else 0), 16]}}))
-    assert LVT <= 4, "the fit plan tail counts the sub-tiles of four levels below the build's height"
-
-    def n16_of(rsid, t, nt, M):  # real 16-row blocks of sorter tile t (0: no such tile)
-        return blocks_of(rsid, t, nt, M)
-
-    def cost_nb(nb, top):  # (cost blocks, snap constant) of a tile with nb real 16-row blocks (0: none); top: the build's own height
-        c, sk = i32(0), i32(0)
-        for j in range(nm):
-            c = (nb == i32(j + 1)).select(top.select(i32(CB[j]), i32(CBL[j])), c)
-            sk = (nb == i32(j + 1)).select(top.select(i32(SK[j]), i32(SKL[j])), sk)
-        return c, sk
-
-    def psum4(L, tid, v):
-        """v: four values (>= 0) per lane -> per value (sum over the lanes in front of mine, sum over all 256 lanes, max
-        over all lanes): groups of 16 lanes, then the 16 group totals; two LDS round trips (32 loads per lane; the
-        serial scan of cut_table is 128).  32-bit sums: no limit on the number of tiles."""
-        g16, r = tid // i32(16), tid % i32(16)
-        lds_st(L, tid * i32(16), fx.Vector.from_elements(v, fx.Int32), 16)
-        wait_lgkm0()
-        gpu.barrier()
-        grp = [fx.Vector(lds_ld(L + g16 * i32(256), c * 16, v4i(), 16)) for c in range(16)]
-        pre, tot, mx = [i32(0)] * 4, [i32(0)] * 4, [i32(0)] * 4
-        for c in range(16):
-            for q in range(4):
-                x = i32(grp[c][q])
-                tot[q] = tot[q] + x
-                mx[q] = fx.max(mx[q], x)
-                pre[q] = pre[q] + (i32(c) < r).select(x, i32(0))
-        cell = (r == i32(0)).select(L + i32(PS_G) + g16 * i32(32), L + i32(PS_D) + tid * i32(32))
-        lds_st(cell, 0, fx.Vector.from_elements(tot, fx.Int32), 16)
-        lds_st(cell, 16, fx.Vector.from_elements(mx, fx.Int32), 16)
-        wait_lgkm0()
-        gpu.barrier()
-        gt = [(fx.Vector(lds_ld(L, PS_G + c * 32, v4i(), 16)), fx.Vector(lds_ld(L, PS_G + c * 32 + 16, v4i(), 16))) for c in range(16)]
-        all_, amx = [i32(0)] * 4, [i32(0)] * 4
-        for c in range(16):
-            for q in range(4):
-                x = i32(gt[c][0][q])
-                all_[q] = all_[q] + x
-                amx[q] = fx.max(amx[q], i32(gt[c][1][q]))
-                pre[q] = pre[q] + (i32(c) < g16).select(x, i32(0))
-        wait_lgkm0()  # my reads are done before the scratch is written again
-        gpu.barrier()
-        return pre, [uni(x) for x in all_], [uni(x) for x in amx]
-
-    @flyc.jit
-    def cut_table_fit(L, tid, nv0, M, g, sorted_ids, cuts):
-        """cfg.fit: the sorter's BM-row tiles split into sub-tiles of 16 << lv rows, lv = the smallest
-        level whose sub-tile count fits the grid g (else the tiles as they are); the cut table of cut_table() over
-        those sub-tiles, and two tables: slot (sorter tile, sub-tile) -> (tile, first writer | writers << TW_SH) for
-        the reducers, tile -> first 16-row block | real blocks << 24 for the workers.  Any number of tiles."""
-        nt = nv0 // i32(BM)
-        rsid = ids_src(L, sorted_ids, nv0)
-        two = i32(cut_tw(1)) + g - i32(1)
-        rc = rsrc(cuts, (two + g + nt * i32(2 * nm + 1)) * i32(4))
-        CH = (nt + i32(255)) // i32(256)  # thread tid owns the sorter tiles [tid * CH, +CH)
-        t0 = tid * CH
-        # sub-tiles of my tiles at the levels below the build's height (at that height: the tiles themselves)
-        k = i32(0)
-        c0, c1, c2, c3 = i32(0), i32(0), i32(0), i32(0)
-        while k < CH:
-            n = n16_of(rsid, t0 + k, nt, M)
-            c0 = c0 + n
-            c1 = c1 + ((n + i32(1)) >> i32(1))
-            c2 = c2 + ((n + i32(3)) >> i32(2))
-            c3 = c3 + ((n + i32(7)) >> i32(3))
-            k = k + i32(1)
-        bef, tot, _ = psum4(L, tid, [c0, c1, c2, c3])
-        lv, ntl, cb = i32(LVT), nt, fx.min(t0, nt)
-        for l_ in range_constexpr(LVT - 1, -1, -1):  # the counts fall with the level: the last hit is the smallest level that fits
-            hit = tot[l_] <= g
-            lv, ntl, cb = hit.select(i32(l_), lv), hit.select(tot[l_], ntl), hit.select(bef[l_], cb)
-        lv, ntl = uni(lv), uni(ntl)
-        S, hb = i32(nm) >> lv, i32(1) << lv  # sub-tiles per sorter tile, 16-row blocks per sub-tile
-        top = lv == i32(LVT)
-        # cost of my sub-tiles and the costliest of them
-        k = i32(0)
-        mine, cmx = i32(0), i32(0)
-        while k < CH:
-            n = n16_of(rsid, t0 + k, nt, M)
-            j = i32(0)
-            while j < S:  # the tile's sub-tiles (those behind its real blocks: none, cost 0)
-                c = cost_nb(fx.max(i32(0), fx.min(hb, n - j * hb)), top)[0]
-                mine = mine + c
-                cmx = fx.max(cmx, c)
-                j = j + i32(1)
-            k = k + i32(1)
-        bef2, tot2, mx2 = psum4(L, tid, [mine, cmx, i32(0), i32(0)])
-        before, C, cmax = bef2[0], tot2[0], mx2[1]
-        same = ntl * cmax == C
-        near = ZC.near_equal(ntl, C, cmax, FLAT, i32).select(i32(2), i32(0))
-        flat = ZC.flat_rule(ntl, i32(U), g, C, cmax, FLAT, fx.max, fx.min, i32)
-        C = flat.select(ntl, C)
-        cmax = flat.select(i32(1), cmax)
-        ge = ZC.workers(g, C, cmax, i32(U), fx.max, fx.min, i32)
-        Cd = fx.max(C, i32(1))
-        z = tid == i32(0)
-        bst(fx.Vector.from_elements([ge, g, flat.select(i32(1), i32(0)) | near | (lv << i32(4)) | (ntl << i32(8)), C], fx.Int32), rc, z.select(i32(0), i32(OOB)), AUXF)
-        bst(ntl * i32(U), rc, z.select((i32(CUT_HDR) + ge) * i32(4), i32(OOB)), AUXF)
-        bst(i32(0), rc, (z & (ntl == i32(0))).select(i32(CUT_HDR * 4), i32(OOB)), AUXF)
-        NW = (cmax * ge) // Cd + i32(1)
-        P = flat.select(cb, before)
-        lt = cb
-        tlt = two + nt * S * i32(2)
-        k = i32(0)
-        while k < CH:
-            t = t0 + k
-            n = n16_of(rsid, t, nt, M)
-            j = i32(0)
-            while j < S:  # the tile's sub-tiles
-                nb = fx.max(i32(0), fx.min(hb, n - j * hb))
-                ok = nb > i32(0)
-                c, sk = cost_nb(nb, top)
-                c = flat.select(ok.select(i32(1), i32(0)), c)
-                th = same.select(i32(0), ZC.snap_dist(C, ge, sk, SNAP_S, fx.min, i32))
-                lo, hi = ZC.cdiv(P * ge, Cd, i32), ZC.cdiv((P + c) * ge, Cd, i32)
-                a_lo, a_hi = i32(-1), i32(-1)
-                i = i32(0)
-                while i < NW:
-                    w = lo + i
-                    inw = ok & (w < hi)
-                    a = ZC.cut_in_tile(w * C - P * ge, fx.max(c, i32(1)), ge, i32(U), th, sel, i32)
-                    bst(lt * i32(U) + a, rc, inw.select((i32(CUT_HDR) + w) * i32(4), i32(OOB)), AUXF)
-                    a_lo = (inw & (i == i32(0))).select(a, a_lo)
-                    a_hi = inw.select(a, a_hi)
-                    i = i + i32(1)
-                wf = (a_lo == i32(0)).select(lo, lo - i32(1))
-                wl = (a_hi == i32(U)).select(hi - i32(2), hi - i32(1))
-                bst(fx.Vector.from_elements([lt, wf | ((wl - wf + i32(1)) << i32(TW_SH))], fx.Int32), rc, ok.select((two + (t * S + j) * i32(2)) * i32(4), i32(OOB)), AUXF)
-                bst((t * i32(nm) + j * hb) | (nb << i32(24)), rc, ok.select((tlt + lt) * i32(4), i32(OOB)), AUXF)
-                P = P + c
-                lt = lt + ok.select(i32(1), i32(0))
-                j = j + i32(1)
-            k = k + i32(1)
+    # The plan tail has 4 KiB of LDS, which is a 16 B cell per lane.
+    PLS = fx.struct(type("PlanShared", (), {"__annotations__": {"buf": fx.Array[fx.Int8, 4096, 16]}}))
 
     # ---- the one-launch plan (ZMoeConfig.plan_one): the sorter and this tail as ONE kernel; workgroup e < E =
     #      expert e, workgroup E = the cut table.  LDS: [0, P1_S1) the cut table's scratch; P1_S1 / P1_S1B / P1_S2 the
@@ -727,10 +409,7 @@ def compile_plan_tail(cfg: ZMoeConfig, model=None, one=False, p1kt=False, p1skew
             j = j + i32(1)
         wait_lgkm0()
         p1_bar(tid)
-        if const_expr(cfg.fit):
-            cut_table_fit(L, tid, tot, M, g, sorted_ids, cuts)
-        else:
-            cut_table(L, tid, tot, M, g, sorted_ids, cuts)
+        cut_table(L, tid, tot, M, g, sorted_ids, cuts)
 
     @flyc.jit
     def p1_scatter(L, tid, nit, start, rtw, rsid, rsw, rrm):
@@ -1093,48 +772,7 @@ def compile_plan_tail(cfg: ZMoeConfig, model=None, one=False, p1kt=False, p1skew
         local = i32(bld(rse, toff, T.i32))
         bst(i32(bld(rsrc(emap, nmap * i32(4)), local * i32(4), T.i32)), rse, toff)
         if bid == i32(0):
-            if const_expr(cfg.fit):
-                cut_table_fit(fx.Int32(fx.ptrtoint(lds.buf.ptr)), tid, nv0, M, g, sorted_ids, cuts)
-            else:
-                cut_table(fx.Int32(fx.ptrtoint(lds.buf.ptr)), tid, nv0, M, g, sorted_ids, cuts)
-
-    def zmoe_plan_bal(
-        sorted_ids: fx.Int64, sorted_e: fx.Int64, num_valid: fx.Int64, rmeta: fx.Int64, emap: fx.Int64, cuts: fx.Int64,
-        M: fx.Int32, nmap: fx.Int32, g: fx.Int32, bal: fx.Int64, flags: fx.Int64, cap: fx.Int32,
-    ):  # fmt: skip
-        """The plan tail of a bal_on build: the same, with the weighted cut table (bal: the 8 factors and the feedback
-        state, ZC.BAL_WORDS words; flags, cap: the flag buffer and its capacity, for the busy words of bal_fb)."""
-        lds = fx.SharedAllocator().allocate(PLS).peek()
-        bid, tid = fx.Int32(gpu.block_id("x")), fx.Int32(gpu.thread_id("x"))
-        p = bid * i32(256) + tid
-        nv0 = uni(bld(rsrc(num_valid, 8), 0, T.i32))
-        sid = i32(bld(rsrc(sorted_ids, nv0 * i32(4)), p * i32(4), T.i32))
-        tok = sid & i32(0xFFFFFF)
-        slot = (sid >> i32(24)) & i32(0xFF)
-        ok = (p < nv0) & (tok < M) & (slot < i32(K))
-        bst(p, rsrc(rmeta, M * i32(K * 4)), ok.select((tok * i32(K) + slot) * i32(4), i32(OOB)))
-        rse = rsrc(sorted_e, (nv0 // i32(BM)) * i32(4))
-        raw_e = i32(bld(rse, p * i32(4), T.i32))  # memory safety, as in zmoe_plan above
-        wild = (nmap == i32(0)) & ((raw_e < i32(0)) | (raw_e >= i32(cfg.E)))
-        bst(i32(0), rse, wild.select(p * i32(4), i32(OOB)))
-        toff = (nmap > i32(0)).select(p * i32(4), i32(OOB))
-        local = i32(bld(rse, toff, T.i32))
-        bst(i32(bld(rsrc(emap, nmap * i32(4)), local * i32(4), T.i32)), rse, toff)
-        if bid == i32(0):
-            cut_table_bal(fx.Int32(fx.ptrtoint(lds.buf.ptr)), tid, nv0, M, g, sorted_ids, cuts, bal, flags, cap)
-
-    if BAL:
-        kargs = list(inspect.signature(zmoe_plan_bal).parameters)
-        kernel = flyc.kernel(name="zmoe_plan", known_block_size=[256, 1, 1])(zmoe_plan_bal)
-
-        def launch_bal(
-            sorted_ids: fx.Int64, sorted_e: fx.Int64, num_valid: fx.Int64, rmeta: fx.Int64, emap: fx.Int64, cuts: fx.Int64,
-            M: fx.Int32, nmap: fx.Int32, g: fx.Int32, bal: fx.Int64, flags: fx.Int64, cap: fx.Int32, grid: fx.Int32, stream: fx.Stream,
-        ):  # fmt: skip
-            loc = locals()
-            kernel(*[loc[k] for k in kargs]).launch(grid=(fx.Int64(grid), 1, 1), block=(256, 1, 1), stream=stream)
-
-        return flyc.jit(launch_bal)
+            cut_table(fx.Int32(fx.ptrtoint(lds.buf.ptr)), tid, nv0, M, g, sorted_ids, cuts)
 
     kargs = list(inspect.signature(zmoe_plan).parameters)
     if not cfg.DUP:  # dup_check off: the plan tail alone

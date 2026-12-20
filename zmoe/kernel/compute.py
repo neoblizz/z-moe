@@ -20,15 +20,14 @@ from flydsl.expr.rocdl.experimental import sched_agpr, sched_sgpr, sched_vgpr
 from flydsl.expr.typing import T
 from kernels.common.act import silu_mul_batch
 
-from zmoe.kernel import cut as ZC
 from zmoe.kernel import ktime
 from zmoe.kernel.config import (
-    AUXF, AUXR, AUXS, AUXW, BIG, C, CS_HDR, CUT_HDR, CUT_OFF, DPU_MARK, EARLY_OFF, FLAG_STRIDE, FR_CACHE, FR_ENT,
+    AUXF, AUXR, AUXS, AUXW, BIG, C, CS_HDR, CUT_HDR, CUT_OFF, DPU_MARK, FLAG_STRIDE, FR_CACHE, FR_ENT,
     FR_PCA, FR_PCB, PACK_BYTES, PLAN_BYTES, PLAN_SLOT, PL_RP, PL_SR, PL_TE, SC_BT, SC_C, SC_C2, SC_DUMP, SC_RP, SC_S1,
     SC_S2, SC_SR, SC_X, TW_SH, T_WAIT_END, ZMoeConfig, _LAX, cut_tw, kb_gate, mask_words, unit_range, xcd_rank,
 )  # fmt: skip
 from zmoe.kernel.dsl import (
-    AUX_SC1, OOB, TICKS_PER_S, bld, bst, dma, dpp, lds_ld, lds_st, now, pack_bf16x2, raw, rsrc, uni, v4f, v4i,
+    OOB, TICKS_PER_S, bld, bst, dma, dpp, lds_ld, lds_st, now, pack_bf16x2, raw, rsrc, uni, v4f, v4i,
     wait_lgkm0, xcc_id,
 )  # fmt: skip
 
@@ -38,35 +37,26 @@ def _bf16x8(v):
     return fx.Vector(v).bitcast(fx.BFloat16)
 
 
-# ---- half-precision pair-packed slab (ZMoeConfig.slab_q15 / slab_f16 / slab_bf16).  One 16 B slot = 8 values:
+# ---- half-precision pair-packed slab (ZMoeConfig.slab_q15).  One 16 B slot = 8 values:
 #      [0..3] = four columns of the even 16-column block, [4..7] = the same four columns of the odd block of the pair.
 #      A slab row is H / 32 pairs of 64 B (= one 64 B line of y each); slot q4 of a pair holds its columns 4 q4 ..+4
 #      (even block) and 16 + 4 q4 ..+4 (odd block).
-def _f16_bits(f):
-    bits = fx.Vector.from_elements([fx.Float32(f).to(fx.Float16)], fx.Float16).bitcast(fx.Int16)[0]
-    return fx.Int32(bits) & 0xFFFF
-
-
-def _pack_half(a0, a1, fmt):
+def _pack_half(a0, a1):
     """Two fp32 quads (even block, odd block) -> 4 dwords of 8 half-precision values (round to nearest even)."""
     a0, a1 = fx.Vector(a0), fx.Vector(a1)
-    if fmt == "q15":
-        # Block floating point: the 8 values share ONE exponent E (biased, 8 bits: bits 31:30 of the four dwords) and
-        # are stored as signed 15-bit integers n, value = n 2^(E - 140): the step is 2^-13 of the power of two at or
-        # below the largest magnitude of the slot (so that it is 13.0 .. 14.0 bits; + 512: a largest mantissa that would
-        # round to 2^14 takes the next exponent).  The whole fp32 range: E < 13 (magnitudes below 2^-114) stores zeros;
-        # an infinity or a NaN among the 8 gives E = 255, which the reducers widen to NaNs (never to a finite number).
-        v = [fx.Float32(a[i]) for a in (a0, a1) for i in range(4)]
-        m = i32(0)
-        for x in v:
-            m = fx.max(m, x.bitcast(fx.Int32) & i32(0x7FFFFFFF))
-        e = fx.max(i32(13), fx.min(i32(255), (m + i32(512)).shrui(i32(23))))
-        sc = ((i32(267) - e) << i32(23)).bitcast(fx.Float32)  # 2^(13 - (E - 127))
-        n = [fx.Float32(fx.roundeven(x * sc)).to(fx.Int32) & i32(0x7FFF) for x in v]
-        return fx.Vector.from_elements([n[2 * k] | (n[2 * k + 1] << i32(15)) | ((e.shrui(i32(2 * k)) & i32(3)) << i32(30)) for k in range(4)], fx.Int32)
-    if fmt == "bf16":
-        return fx.Vector.from_elements([pack_bf16x2(a[i], a[i + 1]) for a in (a0, a1) for i in (0, 2)], fx.Int32)
-    return fx.Vector.from_elements([_f16_bits(a[i]) | (_f16_bits(a[i + 1]) << i32(16)) for a in (a0, a1) for i in (0, 2)], fx.Int32)
+    # Block floating point: the 8 values share ONE exponent E (biased, 8 bits: bits 31:30 of the four dwords) and
+    # are stored as signed 15-bit integers n, value = n 2^(E - 140): the step is 2^-13 of the power of two at or
+    # below the largest magnitude of the slot (so that it is 13.0 .. 14.0 bits; + 512: a largest mantissa that would
+    # round to 2^14 takes the next exponent).  The whole fp32 range: E < 13 (magnitudes below 2^-114) stores zeros;
+    # an infinity or a NaN among the 8 gives E = 255, which the reducers widen to NaNs (never to a finite number).
+    v = [fx.Float32(a[i]) for a in (a0, a1) for i in range(4)]
+    m = i32(0)
+    for x in v:
+        m = fx.max(m, x.bitcast(fx.Int32) & i32(0x7FFFFFFF))
+    e = fx.max(i32(13), fx.min(i32(255), (m + i32(512)).shrui(i32(23))))
+    sc = ((i32(267) - e) << i32(23)).bitcast(fx.Float32)  # 2^(13 - (E - 127))
+    n = [fx.Float32(fx.roundeven(x * sc)).to(fx.Int32) & i32(0x7FFF) for x in v]
+    return fx.Vector.from_elements([n[2 * k] | (n[2 * k + 1] << i32(15)) | ((e.shrui(i32(2 * k)) & i32(3)) << i32(30)) for k in range(4)], fx.Int32)
 
 
 def _q15_scale(d):
@@ -75,22 +65,17 @@ def _q15_scale(d):
     return (e == i32(255)).select(i32(0x7FC00000), (e - i32(13)) << i32(23)).bitcast(fx.Float32)
 
 
-def _widen2(d0, d1, fmt, sc=None, cf=None):
-    """Two dwords of the slab (4 half-precision values) -> one fp32 quad (exact).  q15: sc = _q15_scale of the slot.
+def _widen2(d0, d1, sc, cf=None):
+    """Two dwords of the slab (4 half-precision values) -> one fp32 quad (exact).  sc is the factor of the slot's
+    integers, which is _q15_scale of the slot or that value times the routing weight.
     cf (ZMoeConfig.slab_cs): the four channel factors of the quad (powers of two): value i is (integer x sc) x cf[i],
     in that order.  A slot beyond a route's writers loads as 0 and its scale is -2^116 (_q15_scale of 0): the integer
     0 times it is -0 and stays -0 under every factor up to 2^CS_SMAX, where sc x cf first was infinite from a factor
     of 2^12 on (2^16 with a routing weight of 1 / 16 in sc) and 0 x inf a NaN.
     The same count of multiplies; the same bits wherever the value is a normal number."""
-    if fmt == "q15":
-        el = [(n >> i32(17)).to(fx.Float32) * sc for d in (d0, d1) for n in (fx.Int32(d) << i32(17), fx.Int32(d) << i32(2))]
-        if cf is not None:
-            el = [el[i] * fx.Float32(fx.Vector(cf)[i]) for i in range(4)]
-    elif fmt == "bf16":
-        el = [e for d in (d0, d1) for e in ((fx.Int32(d) << i32(16)).bitcast(fx.Float32), (fx.Int32(d) & i32(-65536)).bitcast(fx.Float32))]
-    else:
-        h = fx.Vector.from_elements([d0, d1], fx.Int32).bitcast(fx.Float16)
-        el = [fx.Float16(h[i]).to(fx.Float32) for i in range(4)]
+    el = [(n >> i32(17)).to(fx.Float32) * sc for d in (d0, d1) for n in (fx.Int32(d) << i32(17), fx.Int32(d) << i32(2))]
+    if cf is not None:
+        el = [el[i] * fx.Float32(fx.Vector(cf)[i]) for i in range(4)]
     return fx.Vector.from_elements(el, fx.Float32)
 
 
@@ -104,7 +89,7 @@ def _absbits(v, mx):
 
 
 SLAB_INF = 0x7F800000  # fp32 infinity
-SLAB_LOW = (127 - 10) << 23  # 2^-10 as fp32 bits: a reducer whose largest |y| is below it does not trust an f16 slab
+SLAB_LOW = (127 - 10) << 23  # This is 2^-10 as fp32 bits.  A reducer of a half-precision slab records whether its largest |y| reaches it (reduce_share).
 
 
 def compile_zmoe(cfg: ZMoeConfig):
@@ -127,7 +112,7 @@ def compile_zmoe(cfg: ZMoeConfig):
     RNB = 2  # reducer batches whose loads are in flight together
     RNH = 1  # ... of the half-precision slab (256 slots = 512 quads each; 2 measured the same, first system)
     SB = cfg.slab_bytes
-    HALF = cfg.slab_half  # None: fp32 partials; "f16" / "bf16": the pair-packed half-precision slab
+    HALF = cfg.slab_half  # None: fp32 partials; "q15": the pair-packed half-precision slab
     CS = cfg.CS  # ZMoeConfig.slab_cs in a q15 build: the kernel's debug-buffer argument is the address of the tables of channel factors
     CSH = CS_HDR  # ... their header's bytes (a closure constant), then the layer's and the experts' own (cs_tables)
     SROW = H * (2 if HALF else 4)  # bytes of a slab row
@@ -138,16 +123,10 @@ def compile_zmoe(cfg: ZMoeConfig):
     E = cfg.E
     PCUT = cfg.pcut  # units; 0: no pass-aligned cut
     MW = mask_words(E)
-    FITS = cfg.fit  # sorter plan: the plan tail's sub-tiles
-    FIT = cfg.fit and D2  # token plan
-    LVT = cfg.LVT
     HPAD = 0x70000000 // (I * 2)  # a row beyond every h scratch (its byte offset stays below 2^31)
     assert HPAD >= BM
-    CHAIN = cfg.chain_on  # (closure constants: the compiled-kernel cache does not see module globals)
-    CMASK = (1 << ZC.CM_SH) - 1  # chain seams: units of a cut word; its kind above
+    # These values are closure constants because the compiled-kernel cache does not see module globals.
     STALL = tuple(cfg.stall)
-    BAL, BALFB = cfg.bal_on, cfg.bal_fb  # equal-time shares
-    COL = cfg.bal_col  # column seams
     ZREG = cfg.ZR  # the accumulators' zero from one scalar register
     WSK = tuple(cfg.wskew)  # debug build: (wavefront mask, microseconds, sites)
     SRS = D2 and cfg.sr_sync  # barrier behind the reads of SC_SR
@@ -155,26 +134,20 @@ def compile_zmoe(cfg: ZMoeConfig):
     XDBG = tuple(cfg.xdbg)
     RSYNC = cfg.ring_sync  # the reads of a ring slot are complete before the slot is refilled
     SHD = tuple(cfg.shadow)  # the shadow schedule: placement in the shadow of the MFMAs (docs/03-the-kernel.md)
-    PAD = int(cfg.pad)  # debug build: s_nop behind the K-step barrier
     SBF = tuple(cfg.SBF)  # the partials off the critical path (cfg.slab_blk)
     RQ = cfg.slab_rq  # block-contiguous slab: 16 B units per row record (0: the row-major slab)
     CBR = RQ // 4  # ... = 64 B pieces (fp32: 16-column blocks; half-precision: pairs of them) per row record
-    HK = "hk" in SBF  # the h scratch K32-group-major
-    HG = BM * 64  # ... bytes of a K32 group in it: BM rows x 64 B
     KPASS = cfg.kpass  # debug build: per-piece stamps
     FRONT = cfg.frontier  # column-frontier reduction
     PB, FULLG, NRB = cfg.PBITS, H // 64, cfg.NRB  # progress word: count bits; the count of a complete piece; rows per block
     FNAP = 32  # s_sleep units between two polls that found nothing new
-    # where a down pass publishes (debug builds, cfg.xdbg: "fw_post" behind the pass's own slab stores, "fw_none" not at
-    # all: only "complete"; default "mid": between the K loop and the slab stores)
-    FWPOS = "post" if "fw_post" in XDBG else "none" if "fw_none" in XDBG else "mid"
     LSYNC = cfg.lds_sync  # ring_sync's waits for the MXFP4 sweeps and the token reads of an MXFP4 piece, in the source
     ZAP = "zap" in XDBG  # debug build: see chunk_steps
     LDS_ALL = cfg.lds_bytes + (PLAN_BYTES if D1 else 0) + (PACK_BYTES if cfg.pack else 0)
 
     def bar(site):
         """s_barrier; debug build (cfg.wskew): the wavefronts of the mask then sleep (every barrier of the named kinds:
-        p plan, s sweeps, e epilogue, g gate / up -> down, d drain, r reduction)."""
+        p plan, s sweeps, g gate / up -> down, d drain, r reduction)."""
         gpu.barrier()
         if WSK and site in WSK[2]:
             _skew(fx.Int32(gpu.thread_id("x")))
@@ -216,10 +189,10 @@ def compile_zmoe(cfg: ZMoeConfig):
                 rocdl.s_waitcnt(vmcnt=0)  # y stores acknowledged
             ktime.stamp(rkt, bid, tid, slot)
 
-    # ---- block-contiguous slab (cfg.slab_blk "sl").  A slab row is cut into records of CBR pieces of 64 B
+    # ---- block-contiguous slab (cfg.slab_blk).  A slab row is cut into records of CBR pieces of 64 B
     #      (fp32: a 16-column block; half-precision: a pair of them) and the 16 rows of a row block lie record by record:
     #        byte of (row r, piece c, 16 B unit q4) = (r // 16) 16 SROW + (c // CBR) CBR 1024 + (r % 16) CBR 64 + (c % CBR) 64 + q4 16
-    #      CBR = 1: the 16 rows x 64 B that one store carries are one contiguous KiB.  (CBR = pieces of a row: the row-major slab.)
+    #      A build with cfg.slab_blk has CBR = 2, so a record is 128 B and its 16 rows fill 2 KiB.  (CBR = pieces of a row: the row-major slab.)
     #      (Here and in blk_*, "piece" and "unit" are 64 B and 16 B of a slab row: not the piece and unit of the cut.)
     LCB = max(CBR, 1).bit_length() - 1
 
@@ -415,21 +388,11 @@ def compile_zmoe(cfg: ZMoeConfig):
     DP1F = {}  # cfg.dp1: row blocks -> the chain of the "dp" sweep (make_sweep)
     DPUF = {}  # cfg.dpu: row blocks -> the chain of the plain "d" sweep (make_sweep)
 
-    def make_sweep(kind, n, nme, qp=False, hvis=False, umask=False, nlg=False):
+    def make_sweep(kind, n, nme, umask=False, nlg=False):
         """umask: a pass of this sweep may be wider than what is left of its piece (the masked remainder pass of the
         8 / 4 / 2 / 1 chains): its surplus fragments are masked per K step, so it keeps the general K step (cfg.shadow "u2")."""
-        XB, NFC = cfg.lay(nme)  # the sweep's LDS layout (the build's; with cfg.fit_on: that of the tile's block count)
-        GK = kind in ("g", "gk")
-        # hvis (chain seams, the D sweep of the tile's owner): h was published by other workgroups (plain stores + one
-        # write-back fence each): staged with sc1 loads.  Any other sweep reads its own workgroup's stores: plain loads.
-        AUXH = AUX_SC1 if hvis else 0
-        # kind "gk" (MXFP4, one row block): the K-SPLIT gate / up pass of ONE unit.  Every wavefront carries all 8
-        # fragments of the unit (4 neuron blocks x gate, up) through its own quarter of K (the caller passes k0, k1
-        # per wavefront), stages its own operand chunks (all four K32 groups) into the free half of its ring slots,
-        # so there is no barrier in the loop; the epilogue sums the four partial accumulators through LDS.
-        KSP = kind == "gk"
-        # (cfg.kbytes: also n = 2: wavefronts 2 u, 2 u + 1 carry the 8 fragments of unit u through the two halves of K)
-        assert not KSP or (n in (1, 2) and nme == 1 and (cfg.ksplit or cfg.KB)) and (n == 1 or cfg.KB)
+        XB, NFC = cfg.XB, cfg.NFC  # Every sweep uses the LDS layout of the build.
+        GK = kind == "g"
         # kind "dp" (MXFP4): the D sweep of a piece of exactly ONE unit (64 neurons = half of a 128-wide K step) of a
         # tile with ONE real row (decode, M = 1).  A plain D step would upconvert and multiply the masked half of
         # every load, and 15 of 16 rows of every MFMA and store are padding.  Here one load carries the real halves
@@ -439,32 +402,26 @@ def compile_zmoe(cfg: ZMoeConfig):
         # LDS).  Per pass and wavefront: 8 loads, 128 upconverts, 32 MFMAs, 1 store instead of 16, 256, 64, 16.
         PR = kind == "dp"
         assert not PR or (FP4 and nme == 1 and n % 2 == 0 and 4 <= n <= 16 and cfg.pack)
-        NF = 8 if KSP else 2 * n if GK else n // 2 if PR else n  # weight fragments (16-row blocks of W; "dp": pairs of them) a wavefront carries
-        PAIR = KSP or n % 2 == 0  # the wavefront's blocks are (even, odd) pairs: they share one scale group
+        NF = 2 * n if GK else n // 2 if PR else n  # weight fragments (16-row blocks of W; "dp": pairs of them) a wavefront carries
+        PAIR = n % 2 == 0  # the wavefront's blocks are (even, odd) pairs: they share one scale group
         NS = (NF if PR else NF // 2 if PAIR else NF) if FP4 else 0  # scale groups
         NA, NR = NF * (1 if PR else nme), NF + NS
         STEPS, SCK, ROWB = (GST, cfg.SCK1, H * 2) if GK else (DST, cfg.SCK2, I * 2)
-        # the operand in memory: bytes between its rows, and between the K32 groups of a row.  X and the row-major h
-        # scratch: [row][K]; the K32-major h scratch (cfg.slab_blk "hk", D sweeps): [K32 group][row][64 B]
-        RW, KG = (64, HG) if HK and not GK else (ROWB, 64)
+        # The operand in memory, X or the h scratch, is [row][K].  RW is the bytes between its rows and KG the bytes
+        # between the K32 groups of a row.
+        RW, KG = ROWB, 64
         NSO = -(-NS // 4)  # scale loads per K step: 4 scale groups each
         OPS = NF + NSO  # loads per K step: weights, then scales; plus SN per chunk
-        SN = 4 * nme if KSP else nme  # operand loads per chunk ("gk": the four K32 groups)
-        KX0, KX1 = 8192, 12288  # "gk": private operand buffer / exchange cells in the unused half of a ring slot's weights
-        # qp: a gate / up pass that sums K in four quarters, as the K-split pass does (the same bits)
-        QP = qp
-        assert not QP or (GK and not KSP and nme == 1 and cfg.ksplit)
-        QS = GST // 4  # K steps per quarter
-        assert not QP or (GSP == 1 and 2 * NA <= NPIN)
+        SN = nme  # operand loads per chunk
         # LDS layout of the sweep: LAX operand chunk buffers, then the ring (LA K steps x 4 wavefronts x SLOT; scales
         # at SCO in a slot).  The bytes in flight per wavefront are LA * NF KiB.  (A deeper lookahead for narrow
         # G sweeps, 8 / 4 K steps, measured no gain at the rule's grid (first system) and is not in this file;
-        # cfg.nla, below, deepens the ring of the remainder sweeps.)
+        # cfg.nla, below, deepens the ring of the one-unit sweep of the gated chain.)
         EARLY = FP4 and NF >= 2
         LA, LAX, SLOT, SCO = cfg.LA, _LAX, cfg._slot(NFC), NFC * 1024
-        # cfg.nla: the plain remainder sweeps of 1, 2, 4 units of a one-block tile: a deeper ring and as many chunk buffers
+        # cfg.nla: the one-unit sweep of the gated chain of a one-block tile: a deeper ring and as many chunk buffers
         # (loads return in issue order: the operand chunk must be as far ahead as the weights), slots of NF fragments
-        NLA = cfg.nla_la(n, nme, nlg) if kind == "g" and not qp else 0  # (nlg: the gated chain of nla="gate1")
+        NLA = cfg.nla_la(n, nme, nlg) if kind == "g" else 0  # (nlg: the gated chain of nla="gate1")
         if NLA:
             LA = LAX = NLA
             NFC = NF  # (no spare fragment in a slot: the zap debug builds leave these sweeps alone)
@@ -475,7 +432,7 @@ def compile_zmoe(cfg: ZMoeConfig):
         PST = n if GK else 1  # pass id step (G: first unit; D: column pass)
         NW = (LA - 1) * OPS  # in flight at most when the next K step is read
         NST = n * nme if GK else 1 if PR else NA // 2 if HALF else NA  # stores of the epilogue
-        assert NF <= NFC and NW <= 63 and (GK or not FP4 or PAIR) and (not KSP or XP)
+        assert NF <= NFC and NW <= 63 and (GK or not FP4 or PAIR)
         NSLOT = SUB * NF  # MFMA groups of a K step
 
         def blocks(p, v):
@@ -487,10 +444,6 @@ def compile_zmoe(cfg: ZMoeConfig):
             if not GK:  # p = column pass: 16-column blocks (p * 4 + v) * n ..+n of W2
                 cb0 = (p * i32(4) + v) * i32(n)
                 return [cb0 + i32(nb) for nb in range(n)], [cb0 // i32(2) + i32(q) for q in range(n // 2)], [(nb // 2, nb % 2) for nb in range(n)]
-            if KSP:  # p = the unit: all of its 4 neuron blocks (2 pairs), for every wavefront (n = 2: unit p + v // 2)
-                pu = p + v // i32(2) if n == 2 else p
-                blks = [i32(gu * (I // 16)) + pu * i32(4) + i32(nb) for nb in range(4) for gu in range(2)]
-                return blks, [i32(gu * (I // 32)) + pu * i32(2) + i32(i) for i in range(2) for gu in range(2)], [(i * 2 + gu, d) for i in range(2) for d in range(2) for gu in range(2)]
             # p = first unit: of its 4n neuron blocks the wavefront owns block v (n = 1) or the pairs v, v + 4, ..
             nbs = [(v + i32(4 * i)) * i32(2) + i32(d) for i in range(n // 2) for d in range(2)] if PAIR else [v]
             blks = [i32(gu * (I // 16)) + p * i32(4) + nb for nb in nbs for gu in range(2)]
@@ -503,9 +456,7 @@ def compile_zmoe(cfg: ZMoeConfig):
         def slot0(L, k, v):  # ring slot k of wavefront v
             return L + i32(WOFF + k * 4 * SLOT) + v * i32(SLOT)
 
-        def buf0(L, k, v):  # my quarter (K32 group v) of row block 0 in chunk buffer k ("gk": my own buffer k)
-            if KSP:
-                return slot0(L, k, v) + i32(KX0)
+        def buf0(L, k, v):  # my quarter (K32 group v) of row block 0 in chunk buffer k
             return L + i32(k * XB) + v * i32(1024)
 
         def lin(p, rel, S, pend):
@@ -520,7 +471,7 @@ def compile_zmoe(cfg: ZMoeConfig):
             """G: fragment f of the pass that starts at unit um[0] belongs to a unit of the piece (< um[1]).  A pass
             may be wider than what is left of the piece: the fragments of the units behind its end load nothing
             (zeros) and store nothing."""
-            if um is None or not GK or KSP:
+            if um is None or not GK:
                 return None
             pt, uend, v = um
             return (pt + (i32(2 * (f // 4)) + v // i32(2) if PAIR else i32(0))) < uend
@@ -573,17 +524,10 @@ def compile_zmoe(cfg: ZMoeConfig):
             return [lds_ld(vw, f * 1024, v4i(), 16) for f in range(NF)] + [lds_ld(vs, SCO + q * 256) for q in range(NS)]
 
         def stage(xi, xbase, k0, k1, go, rowv, ra, v, mi):  # my quarter of chunk xi (K = 128 xi ..+128), row block mi
-            if KSP:  # all four K32 groups of the chunk, into my own buffer
-                for q in range(4):
-                    k32 = xi * i32(4) + i32(q)
-                    ok = (k32 >= k0) & (k32 < k1)
-                    ok = ok if go is None else ok & go
-                    dma(ra, xbase + i32(mi * 4096 + q * 1024), rowv[mi][0], ok.select(k32 * i32(64) + i32(rowv[mi][1]), i32(OOB)))
-                return
             k32 = xi * i32(4) + v  # K32 group v
             ok = (k32 >= k0) & (k32 < k1)  # outside (and rows beyond the resource: padding): zeros
             ok = ok if go is None else ok & go
-            dma(ra, xbase + i32(mi * 4096), rowv[mi][0], ok.select(k32 * i32(KG) + i32(rowv[mi][1]), i32(OOB)), 16, AUXH)
+            dma(ra, xbase + i32(mi * 4096), rowv[mi][0], ok.select(k32 * i32(KG) + i32(rowv[mi][1]), i32(OOB)), 16)
 
         def row_offsets(rows, lane):
             """Byte offset of a lane's 16 B in row block mi, K32 group 0 -> (per lane, constant).  rows: a list of
@@ -738,7 +682,7 @@ def compile_zmoe(cfg: ZMoeConfig):
 
             def stg(mi):
                 pc.need(n_x[mi])
-                dma(ra, sx + i32(mi * 4096), rowv[mi][0], soff(mi), 16, AUXH)
+                dma(ra, sx + i32(mi * 4096), rowv[mi][0], soff(mi), 16)
 
             st = [lambda mi=mi: stg(mi) for mi in range(nme)]
             ops = {}
@@ -782,7 +726,7 @@ def compile_zmoe(cfg: ZMoeConfig):
                 if HALF:  # lane (fragment f = pair of blocks, q4): the cells of rows 0 (even block) and 1 (odd block) -> one slot
                     l32 = lane % i32(32)
                     cl = base + ((l32 // i32(4)) * i32(8) + l32 % i32(4)) * i32(16)
-                    pk = _pack_half(lds_ld(cl, 0, v4f(), 16), lds_ld(cl, 64, v4f(), 16), HALF)
+                    pk = _pack_half(lds_ld(cl, 0, v4f(), 16), lds_ld(cl, 64, v4f(), 16))
                     if RQ:  # block-contiguous slab: row 0 of the pairs (p 4 + v) n / 2 + l32 // 4
                         vo, so = blk_row0(p * i32(4) + v, n // 2, l32 // i32(4), l32 % i32(4))
                         bst(pk, ro, (lane < i32(2 * n)).select(vo, i32(OOB)), AUXS, so)
@@ -799,10 +743,8 @@ def compile_zmoe(cfg: ZMoeConfig):
                 return
             if not GK and HALF:  # blocks (2 i, 2 i + 1) of the wavefront = one 32-column pair: 64 B per row, 16 B per lane
                 # The conversions only take VGPRs.  Used as they leave the loop, the accumulators become VGPR values at
-                # the loop's exit: all NA of them at once (4 NA VGPRs live at the start of the epilogue), and where the
-                # trip count is a constant (the owner's sweep of a chain tile) the exit copy lands in the loop's latch
-                # and pulls the loop-carried accumulators themselves into VGPRs.  Pinned again here, the exit
-                # values stay in their AGPRs and each is read out where its pair is converted.
+                # the loop's exit: all NA of them at once (4 NA VGPRs live at the start of the epilogue).  Pinned again
+                # here, the exit values stay in their AGPRs and each is read out where its pair is converted.
                 acc = [sched_agpr(raw(a_), regnum=4 * i_) if i_ < NPIN else a_ for i_, a_ in enumerate(acc)]
                 lane_h = blk_lane(r16, q4) if RQ else r16 * i32(SROW) + q4 * i32(16)
                 if "pr" in SBF and n % 4 == 0:
@@ -816,8 +758,8 @@ def compile_zmoe(cfg: ZMoeConfig):
                         offs.append([(dpp(rm, 0x118, rm, 0b1100) != i32(0)).select(lane_p, i32(OOB)), (dpp(rm, 0x108, rm, 0b0011) != i32(0)).select(lane_p, i32(OOB))])
                     for i in range(n // 4):
                         for mi in range(nme):
-                            ev = fx.Vector(_pack_half(acc[4 * i * nme + mi], acc[(4 * i + 1) * nme + mi], HALF))
-                            od = fx.Vector(_pack_half(acc[(4 * i + 2) * nme + mi], acc[(4 * i + 3) * nme + mi], HALF))
+                            ev = fx.Vector(_pack_half(acc[4 * i * nme + mi], acc[(4 * i + 1) * nme + mi]))
+                            od = fx.Vector(_pack_half(acc[(4 * i + 2) * nme + mi], acc[(4 * i + 3) * nme + mi]))
                             lo = fx.Vector.from_elements([dpp(od[k], 0x118, ev[k], 0b1100) for k in range(4)], fx.Int32)
                             hi = fx.Vector.from_elements([dpp(ev[k], 0x108, od[k], 0b0011) for k in range(4)], fx.Int32)
                             soff = ((p * i32(4) + v) * i32(n // 4) + i32(i)) * i32(2048) + i32(mi * 16 * SROW)
@@ -830,7 +772,7 @@ def compile_zmoe(cfg: ZMoeConfig):
                         soff = ((p * i32(4) + v) * i32(n // 2) + i32(i)) * i32(64) + i32(mi * 16 * SROW)
                         if RQ:  # block-contiguous slab: the pair's 16 rows x 64 B, record by record
                             soff = blk_piece(p * i32(4) + v, n // 2, i) + i32(mi * 16 * SROW)
-                        bst(_pack_half(acc[2 * i * nme + mi], acc[(2 * i + 1) * nme + mi], HALF), ro, real[mi].select(lane_h, i32(OOB)), AUXS, soff)
+                        bst(_pack_half(acc[2 * i * nme + mi], acc[(2 * i + 1) * nme + mi]), ro, real[mi].select(lane_h, i32(OOB)), AUXS, soff)
                     rocdl.sched_barrier(0)  # one pair's conversions at a time: bounds the live VGPRs
                 return
             if not GK and PAIRED:
@@ -868,43 +810,8 @@ def compile_zmoe(cfg: ZMoeConfig):
                         soff = (((p * i32(4) + v) * i32(n) + i32(nb)) * i32(16) + i32(mi * 16 * H)) * i32(4)
                         bst(acc[nb * nme + mi], ro, real[mi].select(lane_d, i32(OOB)), AUXS, soff)
                 return
-            if KSP:
-                # the partial sums of the four K quarters meet in LDS (cells of wavefront w, fragment f: the free
-                # quarter of its ring slot f // 4); wavefront v then owns neuron block v: fragments 2 v (gate), 2 v + 1 (up)
-                for f in range(NF):
-                    lds_st(slot0(L, f // 4, v) + lane * i32(16), KX1 + (f % 4) * 1024, acc[f], 16)
-                wait_lgkm0()
-                bar("e")
-                if n == 2:
-                    # wavefront v = 2 u + d owns the neuron blocks 2 d, 2 d + 1 of unit u: fragments 4 d + 2 b + gu (ring
-                    # slot d of the cells, cell 2 b + gu); the two partial sums are those of the wavefronts 2 u, 2 u + 1
-                    d_, vb = v % i32(2), v - v % i32(2)
-                    for b_ in range(2):
-                        tot = []
-                        for gu in range(2):
-                            cell = L + i32(WOFF + KX1) + d_ * i32(4 * SLOT) + vb * i32(SLOT) + i32((2 * b_ + gu) * 1024) + lane * i32(16)
-                            rd = [fx.Vector(lds_ld(cell, w_ * SLOT, v4f(), 16)) for w_ in range(2)]
-                            tot.append(rd[0] + rd[1])  # fixed order: K half 0, 1
-                        hs = act_mul([tot[0][i] for i in range(4)], [tot[1][i] for i in range(4)])
-                        pk = fx.Vector.from_elements([pack_bf16x2(hs[0], hs[1]), pack_bf16x2(hs[2], hs[3])], fx.Int32)
-                        bst(pk, ro, real[0].select((r16 * i32(I) + q4 * i32(4)) * i32(2), i32(OOB)), 0, ((p * i32(4) + v * i32(2) + i32(b_)) * i32(16)) * i32(2))
-                    return
-                tot = []
-                for gu in range(2):
-                    cell = L + i32(WOFF + KX1) + (v // i32(2)) * i32(4 * SLOT) + ((v % i32(2)) * i32(2) + i32(gu)) * i32(1024) + lane * i32(16)
-                    rd = [fx.Vector(lds_ld(cell, w_ * SLOT, v4f(), 16)) for w_ in range(4)]
-                    tot.append(((rd[0] + rd[1]) + rd[2]) + rd[3])  # fixed order: K quarter 0, 1, 2, 3
-                hs = act_mul([tot[0][i] for i in range(4)], [tot[1][i] for i in range(4)])
-                pk = fx.Vector.from_elements([pack_bf16x2(hs[0], hs[1]), pack_bf16x2(hs[2], hs[3])], fx.Int32)
-                if HK:  # K32-major h scratch: neuron block p 4 + v = half v & 1 of the K32 group p 2 + v // 2
-                    bst(pk, ro, real[0].select(r16 * i32(64) + q4 * i32(8), i32(OOB)), 0, (p * i32(2) + (v >> i32(1))) * i32(HG) + (v & i32(1)) * i32(32))
-                    return
-                bst(pk, ro, real[0].select((r16 * i32(I) + q4 * i32(4)) * i32(2), i32(OOB)), 0, ((p * i32(4) + v) * i32(16)) * i32(2))
-                return
             nbs = [(v + i32(4 * i)) * i32(2) + i32(d) for i in range(n // 2) for d in range(2)] if PAIR else [v]
             lane_g = (r16 * i32(I) + q4 * i32(4)) * i32(2)
-            if HK:
-                lane_g = r16 * i32(64) + q4 * i32(8)
             if nme == 1:  # padding rows of a one-block tile: no h (the D sweeps do not load them either)
                 lane_g = real[0].select(lane_g, i32(OOB))
             for idx, nb in enumerate(nbs):
@@ -913,9 +820,6 @@ def compile_zmoe(cfg: ZMoeConfig):
                     hs = act_mul([gv[i] for i in range(4)], [uv[i] for i in range(4)])
                     pk = fx.Vector.from_elements([pack_bf16x2(hs[0], hs[1]), pack_bf16x2(hs[2], hs[3])], fx.Int32)
                     soff, uok = ((p * i32(4) + nb) * i32(16) + i32(mi * 16 * I)) * i32(2), unit_ok(2 * idx, (p, pend, v) if XP else None)
-                    if HK:  # K32-major h scratch: the 16 rows x 32 B of a neuron block = one half of the 64 B records of a KiB
-                        k32, par = (p * i32(2) + v + i32(4 * (idx // 2)), i32(32 * (idx % 2))) if PAIR else (p * i32(2) + (v >> i32(1)), (v & i32(1)) * i32(32))
-                        soff = k32 * i32(HG) + par + i32(mi * 1024)
                     bst(pk, ro, lane_g, 0, soff if uok is None else uok.select(soff, i32(OOB)))
                     if (idx * nme + mi) % 8 == 7:
                         rocdl.sched_barrier(0)  # at most 8 activations interleaved: bounds the live VGPRs
@@ -931,12 +835,12 @@ def compile_zmoe(cfg: ZMoeConfig):
         # bf16 weights (a chunk is 4 K steps, one MFMA group per fragment): at the end of the step / chunk.
         TW = NSLOT - NF - 1
         NAF = nme if EARLY else 0  # operand registers carried into the next step
-        SPREAD_ST = EARLY and not KSP and "st" in SHD
-        SPREAD_RD = EARLY and not KSP and not PR and "rd" in SHD
+        SPREAD_ST = EARLY and "st" in SHD
+        SPREAD_RD = EARLY and not PR and "rd" in SHD
         # the reads one slot earlier: where a slot is too short to cover the latency of a read (fewer than 4 MFMAs);
         # measured at 8 MFMAs per slot, first system: 4,096 balanced tokens 0.7 % SLOWER than in the slot before the use
-        SPREAD_RE = SPREAD_RD and ("re" in SHD or nme < 4)
-        SPREAD_SC = EARLY and not KSP and not PR and nme >= 2 and "sc" in SHD  # (one MFMA per slot: no MFMA follows another)
+        SPREAD_RE = SPREAD_RD and nme < 4
+        SPREAD_SC = EARLY and not PR and nme >= 2 and "sc" in SHD  # (one MFMA per slot: no MFMA follows another)
         SKK = bool(EARLY and WSK and "k" in WSK[2])  # debug build (wskew): site k, the end of every K step of an MXFP4 sweep
         # cfg.shadow "u2": the INTERIOR of a pass as its own loop over PAIRS of K steps (LA = LAX = 2).
         # An interior step is one whose loads (K step c + LA, chunk xi + LAX) lie inside the same pass and in whole
@@ -961,7 +865,7 @@ def compile_zmoe(cfg: ZMoeConfig):
         # loop iteration (LA = LAX = 4: the ring slots and chunk buffers of step c + 4 are those of step c)
         G1X = bool(cfg.g1x and nlg and NLA == 4 and kind == "g" and n == 1 and nme == 1 and EARLY and XP and GSP == 1 and NSO == 1 and not PAIR
                    and not SPREAD_SC and not S1 and not ZAP and "zapb" not in XDBG)
-        assert not G1X or (LA == 4 and LAX == 4 and not QP and NF == 2 and NS == 2)
+        assert not G1X or (LA == 4 and LAX == 4 and NF == 2 and NS == 2)
 
         def halves(r, lane):  # "dp": h of row 0 (read by every lane) -> MFMA row 0 for the lower K half, row 1 for the upper
             q4, r16 = lane // i32(16), lane % i32(16)
@@ -985,7 +889,7 @@ def compile_zmoe(cfg: ZMoeConfig):
                 wl.append(lambda: dma(rs, sw + i32(SCO), inv["sv"][0], pin("sco", lambda c_: (c_ + i32(LA)) * i32(128)) + i32(j * 128), 16, AUXW, su=True))
             else:
                 wl.append(lambda: dma(rs, sw + i32(SCO), i32(OOB), 0, 16, AUXW))
-            st = [lambda: dma(ra, sx, rowv[0][0], inv["sb0"] + pin("t8", lambda c_: c_ << i32(8)) + i32(j * 256 + rowv[0][1]), 16, AUXH, su=True)]
+            st = [lambda: dma(ra, sx, rowv[0][0], inv["sb0"] + pin("t8", lambda c_: c_ << i32(8)) + i32(j * 256 + rowv[0][1]), 16, su=True)]
             ops = {}
             for k, ld in enumerate(wl):  # (step_loads, EARLY: spread evenly over the slots up to the step boundary)
                 ops.setdefault(k * (TW + 1) // len(wl), []).append(ld)
@@ -1021,10 +925,7 @@ def compile_zmoe(cfg: ZMoeConfig):
                         # them here cost a store round trip per pass: 10 microseconds of a 1-unit piece, first system)
                         rocdl.s_waitcnt(vmcnt=(LA - 1) * OPS + (LAX - 2) * SN)
                         wait_lgkm0()  # my reads of chunk xi are done before anybody may overwrite it
-                        if not KSP:  # ("gk": nobody else reads or writes my buffers)
-                            bar("s")
-                        for _ in range(PAD):  # debug build (cfg.pad): idle ticks at a known dose, no MFMA in flight
-                            rocdl.s_nop(0)
+                        bar("s")
                         if "zapb" in XDBG and NF < NFC:
                             # calibration of the zap build: the same load of zeros IN FRONT of the read of the fragment
                             # (NF MFMA slots earlier): the fragment must then be read as zeros, y wrong in every launch
@@ -1034,12 +935,11 @@ def compile_zmoe(cfg: ZMoeConfig):
                     def tail(vs=None if g1 is not None and g1[0] % 2 == 0 else svec(sw[1 % LA], lane, k0), vxn=vx[1]):
                         for q in range(NS):  # (g1, an even step: the odd step behind it keeps this pair's scale dwords)
                             nxt[NF + q] = ring[NF + q] if vs is None else lds_ld(vs, SCO + q * 256)
-                        if SPREAD_RD and (nme >= 4 or "re" in SHD):  # one read behind each MFMA of the last slot ("re": two behind each of the first)
+                        if SPREAD_RD and nme >= 4:  # one read behind each MFMA of the last slot
                             nxt["af"] = []
                             for mi in range(nme):
                                 rd = lambda mi=mi: nxt["af"].append(lds_ld(vxn, mi * 4096, v4i(), 16))
-                                pos = mi // 2 if SPREAD_RE else mi
-                                ops.setdefault((NSLOT - 1, pos) if pos < nq - 1 else NSLOT - 1, []).insert(0 if pos >= nq - 1 else len(ops.get((NSLOT - 1, pos), [])), rd)
+                                ops.setdefault((NSLOT - 1, mi) if mi < nq - 1 else NSLOT - 1, []).insert(0 if mi >= nq - 1 else len(ops.get((NSLOT - 1, mi), [])), rd)
                             return
                         nxt["af"] = read_af(vxn)
 
@@ -1092,11 +992,7 @@ def compile_zmoe(cfg: ZMoeConfig):
                         last = (xi + i32(1)) >= (k1 + i32(3)) // i32(4)
                         dma(rw, sw[1 % LA] + last.select(i32(NF * 1024), i32((NF - 1) * 1024)), i32(OOB), 0, 16, AUXW)
                 if not EARLY:
-                    rocdl.s_waitcnt(vmcnt=0 if "w0" in XDBG else NW)  # the next K step (and my quarter of the next chunk) has arrived
-                    if "lg" in XDBG:
-                        wait_lgkm0()
-                        for _ in range(8):
-                            rocdl.s_nop(15)
+                    rocdl.s_waitcnt(vmcnt=NW)  # the next K step (and my quarter of the next chunk) has arrived
                     nxt = dict(enumerate(take(vw[1 % LA], sw[1 % LA], lane, k0)))
                     if RSYNC:
                         # cfg.ring_sync: the slot just read is refilled by the asynchronous loads of the next K step
@@ -1206,7 +1102,7 @@ def compile_zmoe(cfg: ZMoeConfig):
 
             def stg(mi):
                 pc.need(num["x", mi])
-                dma(ra, sx + i32(mi * 4096), rowv[mi][0], soff(mi), 16, AUXH, su=True)
+                dma(ra, sx + i32(mi * 4096), rowv[mi][0], soff(mi), 16, su=True)
 
             wl = [lambda f=f: wload(f) for f in range(NF)] + ([lambda o=o: scales(o) for o in range(NSO)] if par == 0 else [])
             ops = {}
@@ -1232,16 +1128,13 @@ def compile_zmoe(cfg: ZMoeConfig):
                 rocdl.s_waitcnt(vmcnt=nown)
                 wait_lgkm0()  # my reads of chunk c are done before anybody may overwrite it
                 bar("s")
-                for _ in range(PAD):  # debug build (cfg.pad)
-                    rocdl.s_nop(0)
 
             def tail(vxn=vx[1]):  # the operand of sub-step 0 of chunk c + 1 (chunk_steps: tail, without the scale words)
-                if nme >= 4 or "re" in SHD:
+                if nme >= 4:
                     nxt["af"] = []
                     for mi in range(nme):
                         rd = lambda mi=mi: nxt["af"].append(lds_ld(vxn, mi * 4096, v4i(), 16))
-                        pos = mi // 2 if SPREAD_RE else mi
-                        ops.setdefault((NSLOT - 1, pos) if pos < nq - 1 else NSLOT - 1, []).insert(0 if pos >= nq - 1 else len(ops.get((NSLOT - 1, pos), [])), rd)
+                        ops.setdefault((NSLOT - 1, mi) if mi < nq - 1 else NSLOT - 1, []).insert(0 if mi >= nq - 1 else len(ops.get((NSLOT - 1, mi), [])), rd)
                     return
                 nxt["af"] = read_af(vxn)
 
@@ -1347,14 +1240,10 @@ def compile_zmoe(cfg: ZMoeConfig):
             zero = fx.Vector.filled(4, 0.0, fx.Float32)
             if const_expr(ZREG):
                 # A zero the compiler cannot fold to a constant, in a scalar register: bits 4 and up of the 4-bit XCC_ID
-                # field.  (`sched_sgpr(0)`, a pinned constant, gave the same registers at heights 64 / 128 and a kernel
-                # that faults at height 16 with the f16 slab, direct plan.  The pin is not the cause: that register
-                # assignment met an LLVM miscompile (llvm/llvm-project#225054, see cfg.arg_gap).  cfg.zpin rebuilds it.)
+                # field.  (`sched_sgpr(0)`, a pinned constant, gave the same registers at heights 64 / 128.  One build of
+                # height 16 faulted with it, and the pin was not the cause: that register assignment met an LLVM
+                # miscompile, llvm/llvm-project#225054, see cfg.arg_gap.)
                 zf = xcc_id().shrui(i32(4)).bitcast(fx.Float32)
-                if const_expr(cfg.zpin):  # debug build: the strictly pinned constant described above
-                    from flydsl.expr.rocdl.experimental import sched_sgpr
-
-                    zf = fx.Int32(sched_sgpr(raw(i32(0)))).bitcast(fx.Float32)
                 zero = fx.Vector.from_elements([zf] * 4, fx.Float32)
             blks, sgrp, fsc = blocks(p, v)
             x0, x1 = k0 // i32(4), (k1 + i32(3)) // i32(4)  # 128-wide chunks of K
@@ -1365,9 +1254,6 @@ def compile_zmoe(cfg: ZMoeConfig):
                 sx0 = [L + ((lin0 + i32(k)) % i32(LAX)) * i32(XB) + v * i32(1024) for k in range(LAX)]
                 qx = (k0 % i32(4)) + (q4 & i32(1)) if PR else q4  # "dp": the K32 groups of the piece, twice
                 vx0 = [sx0[k] - v * i32(1024) + (qx * i32(1024 if FP4 else 256) + (i32(0) if PR else r16 * i32(16))) for k in range(LAX)]
-                if const_expr(KSP):  # my own buffers (one pass per chain: pi = 0)
-                    sx0 = [buf0(L, k, v) for k in range(LAX)]
-                    vx0 = [sx0[k] + q4 * i32(1024) + r16 * i32(16) for k in range(LAX)]
             else:
                 sw0 = [slot0(L, k, v) for k in range(LA)]  # ring slots of this and the next K steps: scalar, per lane
                 sx0 = [buf0(L, k, v) for k in range(LAX)]  # chunk buffers: where I stage, where a lane reads
@@ -1381,16 +1267,13 @@ def compile_zmoe(cfg: ZMoeConfig):
             rocdl.s_waitcnt(vmcnt=min(63, (LA - 1) * OPS + ((LAX - 1) * SN if XP else 0) + NST))
             first = take(vw0[0], sw0[0], lane, k0)
             wait_lgkm0()
-            if const_expr(not KSP):
-                bar("s")  # ... and every wavefront's quarter of the first chunk is in LDS
+            bar("s")  # ... and every wavefront's quarter of the first chunk is in LDS
             af0 = read_af(vx0[0]) if EARLY else []
             if const_expr(EARLY and LSYNC):
                 wait_lgkm0()  # cfg.lds_sync: only the operand of sub-steps 1 .. 3 is in flight when a load is issued
             if const_expr(SKK):
                 _skew(tid)
-            # QP: K in four quarters, each summed from zero, the partial sums added in the order 0, 1, 2, 3: the bits of
-            # the K-split pass, so that h does not depend on which pass (hence which grid) computes a neuron.
-            state, part, xs = [zero] * NA + first + af0 + vw0 + vx0 + sw0 + sx0, None, x0
+            state, xs = [zero] * NA + first + af0 + vw0 + vx0 + sw0 + sx0, x0
             if const_expr(S1):
                 # cfg.shadow "u2": the interior K steps in pairs, [x0, xbp): only from an even x0 (the parity of a K step
                 # is a constant in the pair), every load of them in whole chunks of this pass (K step c + LA < k1 // 4)
@@ -1413,32 +1296,18 @@ def compile_zmoe(cfg: ZMoeConfig):
                 for xi_ in range(x0, xbq, i32(4)):
                     a_g, r_g, f_g = quad_g1(i32(xi_), a_g, r_g, f_g, vw0, vx0, sw0, sx0, k0, k1, rowv, ra, rw, rs, lane, v, blks, sgrp, fsc, p, pend, pi, L, ginv)
                 state, xs = list(a_g) + list(r_g) + list(f_g) + vw0 + vx0 + sw0 + sx0, xbq
-            for qi in range_constexpr(4 if QP else 1):
-                xa = x0 + i32(qi * QS) if QP else xs
-                xb = x0 + i32((qi + 1) * QS) if QP else x1
-                for xi_, stc in range(xa, xb, i32(1), init=state):
-                    acc, ring, af, rest = list(stc[:NA]), list(stc[NA : NA + NR]), list(stc[NA + NR : NA + NR + NAF]), list(stc[NA + NR + NAF :])
-                    vw, vx, sw, sx = rest[:LA], rest[LA : LA + LAX], rest[LA + LAX : 2 * LA + LAX], rest[2 * LA + LAX :]
-                    acc, ring, af, vw, vx, sw, sx = chunk_steps(i32(xi_), acc, ring, af, vw, vx, sw, sx, k0, k1, rowv, ra, rw, rs, lane, v, blks, sgrp, fsc, p, pend, pi, L)
-                    res = yield acc + ring + af + vw + vx + sw + sx
-                if const_expr(QP):
-                    # the running sum waits in AGPRs behind the accumulators (a copy for the first quarter)
-                    nxt = []
-                    for i in range_constexpr(NA):
-                        nxt.append(sched_agpr(res[i] if part is None else raw(fx.Vector(part[i]) + fx.Vector(res[i])), regnum=4 * (NA + i)))
-                        if i % 4 == 3:
-                            rocdl.sched_barrier(0)  # at most 4 sums interleaved: bounds the live VGPRs
-                    part = nxt
-                    state = [zero] * NA + list(res[NA:])
-            if const_expr(QP):
-                res = part
+            for xi_, stc in range(xs, x1, i32(1), init=state):
+                acc, ring, af, rest = list(stc[:NA]), list(stc[NA : NA + NR]), list(stc[NA + NR : NA + NR + NAF]), list(stc[NA + NR + NAF :])
+                vw, vx, sw, sx = rest[:LA], rest[LA : LA + LAX], rest[LA + LAX : 2 * LA + LAX], rest[2 * LA + LAX :]
+                acc, ring, af, vw, vx, sw, sx = chunk_steps(i32(xi_), acc, ring, af, vw, vx, sw, sx, k0, k1, rowv, ra, rw, rs, lane, v, blks, sgrp, fsc, p, pend, pi, L)
+                res = yield acc + ring + af + vw + vx + sw + sx
             if const_expr(not XP):
                 prologue(L, p + i32(n if GK else 1), k0, k1, go, rows, ra, rw, rs, lane, v)
             if const_expr(pre is not None):  # cfg.dp1: the first loads of the down chain, in front of this pass's h store
                 rocdl.sched_barrier(0)
                 pre()
             rocdl.sched_barrier(0)  # the wait counts assume this order: the stores behind the loads
-            if const_expr(FRONT and fr is not None and FWPOS == "mid"):
+            if const_expr(FRONT and fr is not None):
                 # cfg.frontier: the passes 0 .. pi - 1 of the piece are stored: every K step of THIS pass waited for all
                 # but its own loads (vmcnt) and then for the K-step barrier, so the stores of the pass before have
                 # returned for all four wavefronts.  The store goes in FRONT of this pass's own slab stores: published one
@@ -1481,12 +1350,10 @@ def compile_zmoe(cfg: ZMoeConfig):
             zero = fx.Vector.filled(4, 0.0, fx.Float32)
             if ZREG:  # as `sweep`
                 zf = xcc_id().shrui(i32(4)).bitcast(fx.Float32)
-                if cfg.zpin:
-                    zf = fx.Int32(sched_sgpr(raw(i32(0)))).bitcast(fx.Float32)
                 zero = fx.Vector.from_elements([zf] * 4, fx.Float32)
             # h of row 0: slice j (8 neurons) of the lane's K32 group, k0 + (q4 & 1): what every lane read from the chunk buffer
             hb = uni(k0 * i32(KG))
-            hraw = [gld(v4i(), ra, (q4 & i32(1)) * i32(KG), hb + i32(16 * j), AUXH) for j in range(SUB)]
+            hraw = [gld(v4i(), ra, (q4 & i32(1)) * i32(KG), hb + i32(16 * j)) for j in range(SUB)]
             for p in range(1, min(DLA, ncp)):
                 w[p] = {}
                 for th in dp1_loads(p, d, rw, rs, w[p]):
@@ -1549,25 +1416,14 @@ def compile_zmoe(cfg: ZMoeConfig):
             zero = fx.Vector.filled(4, 0.0, fx.Float32)
             if ZREG:  # as `sweep`
                 zf = xcc_id().shrui(i32(4)).bitcast(fx.Float32)
-                if cfg.zpin:
-                    zf = fx.Int32(sched_sgpr(raw(i32(0)))).bitcast(fx.Float32)
                 zero = fx.Vector.from_elements([zf] * 4, fx.Float32)
             # h: slice j (8 neurons) of the lane's K32 group of K step s, 4 (c0 + s) + q4, of the lane's row: what a lane
             # read from the chunk buffer (`stage`: zeros for a padding row)
             hb = uni(k0 * i32(KG))
             hv = real[0].select(r16 * i32(RW) + q4 * i32(KG), i32(OOB))
-            HP = S > 2  # more than two K steps per pass: h of K step t is loaded behind the first MFMA of step t - 1, in every pass
-
-            def hload(s):
-                return [gld(v4i(), ra, hv, hb + i32(4 * s * KG + 16 * j), AUXH) for j in range(SUB)]
-
-            if HP:
-                hcur = {0: hload(0)}
-                rocdl.sched_barrier(0)
-            else:
-                hraw = [[gld(v4i(), ra, hv, hb + i32(4 * s * KG + 16 * j), AUXH) for j in range(SUB)] for s in range(S)]
-                rocdl.sched_barrier(0)
-                hop = [[[_bf16x8(hraw[s][j])] for j in range(SUB)] for s in range(S)]
+            hraw = [[gld(v4i(), ra, hv, hb + i32(4 * s * KG + 16 * j)) for j in range(SUB)] for s in range(S)]
+            rocdl.sched_barrier(0)
+            hop = [[[_bf16x8(hraw[s][j])] for j in range(SUB)] for s in range(S)]
             nt = ncp * S
 
             def later(t, ops, first):
@@ -1585,8 +1441,6 @@ def compile_zmoe(cfg: ZMoeConfig):
                 acc = [zero] * NA
                 for s in range(S):
                     t, ops = p * S + s, {}
-                    if HP and t + 1 < nt:  # (in front of the loads of K step t + 2: loads return in issue order)
-                        ops.setdefault(0, []).append(lambda t=t: hcur.__setitem__(t + 1, hload((t + 1) % S)))
                     if t == 0:
                         later(1, ops, True)
                     later(t + 2, ops, False)
@@ -1594,18 +1448,15 @@ def compile_zmoe(cfg: ZMoeConfig):
                     sh = [fx.Int32(w[t - s % 2][NF + q]) for q in range(NS)]
                     if S == 1 or s % 2:
                         sh = [x.shrui(d["par"] * i32(16) if S == 1 else i32(16)) for x in sh]
-                    if HP:
-                        acc = kstep(acc, [(w[t][f], sh[f // 2], f % 2) for f in range(NF)], None, lambda j, t=t: [_bf16x8(hcur[t][j])], ops)
-                    else:
-                        acc = kstep(acc, [(w[t][f], sh[f // 2], f % 2) for f in range(NF)], None, lambda j, s=s: hop[s][j], ops)
+                    acc = kstep(acc, [(w[t][f], sh[f // 2], f % 2) for f in range(NF)], None, lambda j, s=s: hop[s][j], ops)
                     rocdl.sched_barrier(0)
                 epilogue(list(acc), i32(p), v, r16, q4, real, ro, L, lane, i32(ncp))
                 rocdl.sched_barrier(0)
                 kpst(rkt, tid, i32(p))
                 skew(tid, "s")  # debug build (wskew): the wavefronts of a workgroup out of step between two passes
 
-        if kind == "d" and not hvis and cfg.DPU and nme == 1:
-            assert FP4 and PAIR and not PR and NS == NF // 2 and NA == NF and 2 * 4 * NF + 3 * NS + 16 * min(cfg.DPU // 2, 2) <= 200  # VGPRs: two K steps, h
+        if kind == "d" and cfg.DPU and nme == 1:
+            assert FP4 and PAIR and not PR and NS == NF // 2 and NA == NF and 2 * 4 * NF + 3 * NS + 16 * 2 <= 200  # VGPRs: two K steps, h
             DPUF[nme] = (dpu_vec, dpu_loads, dpu_chain)
         return enter, sweep
 
@@ -1624,22 +1475,8 @@ def compile_zmoe(cfg: ZMoeConfig):
         d_enter, d_sweep = make_sweep("d", NBD, nme)
         DP = cfg.pack and nme == 1 and NBD % 2 == 0 and NBD >= 4  # (NBD = 2: one fragment, no operand carried between K steps)
         dp_enter, dp_sweep = make_sweep("dp", NBD, nme) if DP else (None, None)
-        dc_enter, dc_sweep = make_sweep("d", NBD, nme, hvis=True) if CHAIN else (None, None)  # chain seams: the owner's D sweep
-        # K split (ZMoeConfig.ksplit): calls with no more units than CUs (decode, M = 1: every piece of the rule's grid is
-        # one unit) take the K-split pass for one-unit passes, and every other gate / up pass of the call sums K in
-        # the same four quarters ("qp"), so that h has the same bits whichever pass, hence whichever grid, computes a
-        # neuron.  All other calls run the plain passes.  The choice depends on the input only (units), never on g.
-        # cfg.kbytes: the K-split passes of ONE and of TWO units in EVERY call; the other passes as in the default build
-        # (no K quarters: see the field).  It takes the place of `ksplit` in the builds it applies to.
-        KBP = cfg.KB and nme == 1 and sizes == (8, 4, 2, 1)
-        KBG = KBP and cfg.KBG  # kbytes="gate": ksm carries `kb_gate` of the call; 0: the chain of the default build
-        KSP = cfg.ksplit and nme == 1 and 1 in sizes[1:] and not KBP
-        gsq = [make_sweep("g", ns, nme, qp=True) for ns in sizes] if KSP else None
-        gk_enter, gk_sweep = make_sweep("gk", 1, nme) if KSP or KBP else (None, None)
-        K2 = KBP and not (KBG and cfg.KBN == 1)  # the two-unit K-split pass (not with kbytes="gate1")
-        gk2_enter, gk2_sweep = make_sweep("gk", 2, nme) if K2 else (None, None)
 
-        def make_gchain(gs, ks, k2=False, nl=False):
+        def make_gchain(gs, nl=False):
             @flyc.jit
             def gchain(L, tid, a, b, toks, real, rx, rw1, rs1, rh):
                 n = b - a
@@ -1667,41 +1504,30 @@ def compile_zmoe(cfg: ZMoeConfig):
                     for q_ in range(i32(0), cnt, i32(1)):
                         pu = ua + i32(q_) * i32(sizes[i])
                         pe = b if MASK else pu + i32(sizes[i])
-                        if const_expr(ks and sizes[i] == 1):  # wavefront v: K32 groups [v kh / 4, (v + 1) kh / 4)
-                            kv = uni(tid // i32(64)) * i32(H // 128)
-                            gk_enter(L, tid, pu, pu + i32(1), kv, kv + i32(H // 128), toks, rx, rw1, rs1)
-                            gk_sweep(L, tid, pu, i32(0), pu + i32(1), i32(0) != i32(0), kv, kv + i32(H // 128), toks, real, rx, rw1, rs1, rh)
-                        elif const_expr(k2 and sizes[i] == 2):  # wavefront v: unit pu + v // 2, K32 groups [(v % 2) kh / 2, +kh / 2)
-                            kv = (uni(tid // i32(64)) % i32(2)) * i32(H // 64)
-                            gk2_enter(L, tid, pu, pu + i32(2), kv, kv + i32(H // 64), toks, rx, rw1, rs1)
-                            gk2_sweep(L, tid, pu, i32(0), pu + i32(2), i32(0) != i32(0), kv, kv + i32(H // 64), toks, real, rx, rw1, rs1, rh)
-                        else:
-                            if const_expr(nl and sizes[i] == 1):
-                                # nla="gate1", the deep one-unit sweep: its layout gives LDS bytes of the default ring to
-                                # other wavefronts (chunk buffers 2 .. 5).  Drain the workgroup in front of its first
-                                # loads: no load of a sweep of the default layout (the down sweep of an earlier piece of
-                                # this rank, an 8-unit pass in front) is in flight for any wavefront when a deep buffer
-                                # is staged.  (Its exit is the s_waitcnt vmcnt(0) + barrier "g" of `phases`.)
-                                rocdl.s_waitcnt(vmcnt=0)
-                                wait_lgkm0()
-                                bar("s")
-                            gs[i][0](L, tid, pu, pe, i32(0), kh, toks, rx, rw1, rs1)
-                            gs[i][1](L, tid, pu, i32(0), pe, i32(0) != i32(0), i32(0), kh, toks, real, rx, rw1, rs1, rh)
+                        if const_expr(nl and sizes[i] == 1):
+                            # nla="gate1", the deep one-unit sweep: its layout gives LDS bytes of the default ring to
+                            # other wavefronts (chunk buffers 2 .. 5).  Drain the workgroup in front of its first
+                            # loads: no load of a sweep of the default layout (the down sweep of an earlier piece of
+                            # this rank, an 8-unit pass in front) is in flight for any wavefront when a deep buffer
+                            # is staged.  (Its exit is the s_waitcnt vmcnt(0) + barrier "g" of `phases`.)
+                            rocdl.s_waitcnt(vmcnt=0)
+                            wait_lgkm0()
+                            bar("s")
+                        gs[i][0](L, tid, pu, pe, i32(0), kh, toks, rx, rw1, rs1)
+                        gs[i][1](L, tid, pu, i32(0), pe, i32(0) != i32(0), i32(0), kh, toks, real, rx, rw1, rs1, rh)
                     ua = ua + cnt * i32(sizes[i])
                     rem = (cnt * i32(sizes[i]) >= rem).select(i32(0), rem - cnt * i32(sizes[i]))
 
             return gchain
 
-        g_plain = make_gchain(gs, False)
-        g_ks = make_gchain(gsq, True) if KSP else None
-        g_kb = make_gchain(gs, True, K2) if KBP else None
+        g_plain = make_gchain(gs)
         # nla="gate1": the default chain with the deep-ring one-unit sweep, for the calls of one-unit pieces (ksm = `kb_gate`)
-        NLG = cfg.NLG and nme == 1 and sizes == (8, 4, 2, 1) and not KSP and not KBP
+        NLG = cfg.NLG and nme == 1 and sizes == (8, 4, 2, 1)
         g1n = make_sweep("g", 1, nme, umask=MASK, nlg=True) if NLG else None
-        g_nl = make_gchain(gs[:-1] + [g1n], False, nl=True) if NLG else None
+        g_nl = make_gchain(gs[:-1] + [g1n], nl=True) if NLG else None
         # cfg.dp1: a one-unit piece of a one-row tile as its own straight line (the calls of the gated chain where the
         # build has one: ksm; else every such piece): its one-unit gate / up pass, then the down chain
-        DP1C = bool(cfg.dp1 and DP and MASK and not CHAIN and not KSP and not KBP and FWPOS != "post")
+        DP1C = bool(cfg.dp1 and DP and MASK)
         assert not DP1C or NLG, "dp1 needs the gated chain (ZMoeConfig.__post_init__)"
 
         @flyc.jit
@@ -1709,19 +1535,7 @@ def compile_zmoe(cfg: ZMoeConfig):
             # fr (cfg.frontier): (flags, pcap, epoch, slab index of the workgroup's previous piece or -1, this piece's slab index, direct)
             r16 = (tid % i32(64)) % i32(16)
             n = b - a
-            if const_expr(KBG):
-                if ksm != i32(0):
-                    g_kb(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-                else:
-                    g_plain(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-            elif const_expr(KBP):
-                g_kb(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-            elif const_expr(KSP):
-                if ksm != i32(0):
-                    g_ks(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-                else:
-                    g_plain(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-            elif const_expr(NLG):
+            if const_expr(NLG):
                 if ksm != i32(0):
                     g_nl(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
                 else:
@@ -1747,22 +1561,16 @@ def compile_zmoe(cfg: ZMoeConfig):
                     for cp_ in range(i32(0), i32(NCP), i32(1)):
                         dp_sweep(L, tid, i32(cp_), i32(cp_), i32(NCP), (i32(cp_) + i32(1)) < i32(NCP), a * i32(2), b * i32(2), hrows, real, rh, rw2, rs2, rslab, fr)
                         kpst(rkt, tid, i32(cp_))
-                        if const_expr(FRONT and FWPOS == "post"):
-                            fpub(fr, tid, fr[4], i32(cp_) * i32(NBD))
                 else:
                     d_enter(L, tid, i32(0), i32(NCP), a * i32(2), b * i32(2), hrows, rh, rw2, rs2)
                     for cp_ in range(i32(0), i32(NCP), i32(1)):
                         d_sweep(L, tid, i32(cp_), i32(cp_), i32(NCP), (i32(cp_) + i32(1)) < i32(NCP), a * i32(2), b * i32(2), hrows, real, rh, rw2, rs2, rslab, fr)
                         kpst(rkt, tid, i32(cp_))
-                        if const_expr(FRONT and FWPOS == "post"):
-                            fpub(fr, tid, fr[4], i32(cp_) * i32(NBD))
             else:
                 d_enter(L, tid, i32(0), i32(NCP), a * i32(2), b * i32(2), hrows, rh, rw2, rs2)
                 for cp_ in range(i32(0), i32(NCP), i32(1)):
                     d_sweep(L, tid, i32(cp_), i32(cp_), i32(NCP), (i32(cp_) + i32(1)) < i32(NCP), a * i32(2), b * i32(2), hrows, real, rh, rw2, rs2, rslab, fr)
                     kpst(rkt, tid, i32(cp_))
-                    if const_expr(FRONT and FWPOS == "post"):
-                        fpub(fr, tid, fr[4], i32(cp_) * i32(NBD))
 
         def dp1_piece(L, tid, bid, rkt, a, b, toks, real, rx, rw1, rs1, rw2, rs2, rh, rslab, fr):
             dvec, dloads, dchain = DP1F[nme]
@@ -1796,10 +1604,10 @@ def compile_zmoe(cfg: ZMoeConfig):
                 else:
                     phases(L, tid, bid, rkt, a, b, toks, real, one, ksm, rx, rw1, rs1, rw2, rs2, rh, rslab, fr)
 
-        # cfg.dpu: a piece of u = 2 (dpu = 4: or 4; dpu = 8: or 8) units that starts at a multiple of u, in a direct-plan call (its tile:
+        # cfg.dpu: a piece of u = 2 or 4 units that starts at a multiple of u, in a direct-plan call (its tile:
         # one row block, any number of real rows): its one gate / up pass (the pass `gchain` runs for it: u units), then
         # the down chain.
-        DPUC = bool(cfg.DPU and nme == 1 and MASK and not CHAIN and not KSP and not KBP and NLG and not FITS and FWPOS != "post" and DPUF.get(nme))
+        DPUC = bool(cfg.DPU and nme == 1 and MASK and NLG and DPUF.get(nme))
         assert bool(cfg.DPU) == DPUC or nme != 1, "cfg.DPU names the builds that have the chain"
 
         def dpu_piece(S, L, tid, bid, rkt, a, b, toks, real, rx, rw1, rs1, rw2, rs2, rh, rslab, fr):
@@ -1833,18 +1641,7 @@ def compile_zmoe(cfg: ZMoeConfig):
             # ksm (`piece`, a cfg.DPU build): bit 0 = the call's gate (kb_gate), bit 1 = a direct-plan call
             kg = ksm & i32(1)
             dz = (ksm & i32(2)) != i32(0)
-            if const_expr(DPUC and cfg.DPU >= 8):
-                if dz & ((b - a) == i32(2)) & ((a & i32(1)) == i32(0)):
-                    dpu_piece(1, L, tid, bid, rkt, a, b, toks, real, rx, rw1, rs1, rw2, rs2, rh, rslab, fr)
-                else:
-                    if dz & ((b - a) == i32(4)) & ((a & i32(3)) == i32(0)):
-                        dpu_piece(2, L, tid, bid, rkt, a, b, toks, real, rx, rw1, rs1, rw2, rs2, rh, rslab, fr)
-                    else:
-                        if dz & ((b - a) == i32(8)) & ((a & i32(7)) == i32(0)):
-                            dpu_piece(4, L, tid, bid, rkt, a, b, toks, real, rx, rw1, rs1, rw2, rs2, rh, rslab, fr)
-                        else:
-                            base_phases(L, tid, bid, rkt, a, b, toks, real, one, kg, rx, rw1, rs1, rw2, rs2, rh, rslab, fr)
-            elif const_expr(DPUC and cfg.DPU >= 4):
+            if const_expr(DPUC):
                 if dz & ((b - a) == i32(2)) & ((a & i32(1)) == i32(0)):
                     dpu_piece(1, L, tid, bid, rkt, a, b, toks, real, rx, rw1, rs1, rw2, rs2, rh, rslab, fr)
                 else:
@@ -1855,118 +1652,7 @@ def compile_zmoe(cfg: ZMoeConfig):
             else:
                 base_phases(L, tid, bid, rkt, a, b, toks, real, one, kg, rx, rw1, rs1, rw2, rs2, rh, rslab, fr)
 
-        # Chain seams (ZMoeConfig.chain_on).  cm = 0: a piece as above.  cm = 1: gate / up only; the piece's h (in the
-        # tile's shared slot) is written back from this XCD's L2 (one buffer_wbl2 sc1 by thread 0: the design assumes
-        # that plain stores behind this fence are visible on every XCD), then the rank's early flag is set: nothing of
-        # this workgroup waits in front of it.  cm = 2: the tile's owner: gate / up of its own units [a, b) (possibly
-        # none), the fence (no dirty line of a shared slot is left in an L2), the wait for the early flags of the
-        # tile's other ranks, then the down projection over ALL of the tile's neurons into the tile's one slab.
-        @flyc.jit
-        def phases_c(L, tid, bid, rkt, a, b, toks, real, one, ksm, rx, rw1, rs1, rw2, rs2, rh, rslab, cm, w, st, g, flags, cuts, epoch, kc):
-            r16 = (tid % i32(64)) % i32(16)
-            n = b - a
-            if const_expr(KBG):
-                if ksm != i32(0):
-                    g_kb(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-                else:
-                    g_plain(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-            elif const_expr(KBP):
-                g_kb(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-            elif const_expr(KSP):
-                if ksm != i32(0):
-                    g_ks(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-                else:
-                    g_plain(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-            elif const_expr(NLG):
-                if ksm != i32(0):
-                    g_nl(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-                else:
-                    g_plain(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-            else:
-                g_plain(L, tid, a, b, toks, real, rx, rw1, rs1, rh)
-            rocdl.s_waitcnt(vmcnt=0)
-            bar("g")
-            kstamp(rkt, bid, tid, ktime.T_AUX2)  # end of the G passes of the (last) piece: an owner's wait starts here
-            hrows = r16
-            if const_expr(nme == 1):
-                hrows = [real[0].select(r16, i32(HPAD))]
-            pubm, cmo, eok = cm == i32(1), cm, tid == i32(0)
-            if const_expr(COL):
-                # column seams: cm = 3: the rank in front (gate / up of the whole tile, fence, early flag, then the first
-                # NCP - kc column passes); cm = 4: the rank behind (no unit; the last kc column passes behind the early
-                # flag of the rank in front).  Both run behind the chain code below, which they pass as cm = 1.
-                pubm, cmo, eok = (cm == i32(1)) | (cm == i32(3)), (cm >= i32(3)).select(i32(1), cm), (tid == i32(0)) & (cm != i32(4))
-            if pubm | ((cm == i32(2)) & (n > i32(0))):
-                if tid == i32(0):
-                    fx.memory_fence(ordering=fx.AtomicOrdering.Release, syncscope="agent")
-            if cmo == i32(1):
-                bst(epoch, rsrc(flags, (g + i32(1)) * i32(FLAG_STRIDE)), eok.select((w + i32(1)) * i32(FLAG_STRIDE) + i32(EARLY_OFF), i32(OOB)), AUXF)
-            else:
-                if cm == i32(2):
-                    wait_early(L, tid, w, st, g, flags, cuts, epoch)
-                    kstamp(rkt, bid, tid, ktime.T_AUX1)  # ... and ends here
-                if cm == i32(2):  # the whole tile, from the shared slot
-                    dc_enter(L, tid, i32(0), i32(NCP), i32(0), i32(2 * U), hrows, rh, rw2, rs2)
-                    for cp_ in range(i32(0), i32(NCP), i32(1)):
-                        dc_sweep(L, tid, i32(cp_), i32(cp_), i32(NCP), (i32(cp_) + i32(1)) < i32(NCP), i32(0), i32(2 * U), hrows, real, rh, rw2, rs2, rslab)
-                else:
-                    if const_expr(DP):
-                        if (n == i32(1)) & one:
-                            dp_enter(L, tid, i32(0), i32(NCP), a * i32(2), b * i32(2), hrows, rh, rw2, rs2)
-                            for cp_ in range(i32(0), i32(NCP), i32(1)):
-                                dp_sweep(L, tid, i32(cp_), i32(cp_), i32(NCP), (i32(cp_) + i32(1)) < i32(NCP), a * i32(2), b * i32(2), hrows, real, rh, rw2, rs2, rslab)
-                        else:
-                            d_enter(L, tid, i32(0), i32(NCP), a * i32(2), b * i32(2), hrows, rh, rw2, rs2)
-                            for cp_ in range(i32(0), i32(NCP), i32(1)):
-                                d_sweep(L, tid, i32(cp_), i32(cp_), i32(NCP), (i32(cp_) + i32(1)) < i32(NCP), a * i32(2), b * i32(2), hrows, real, rh, rw2, rs2, rslab)
-                    else:
-                        d_enter(L, tid, i32(0), i32(NCP), a * i32(2), b * i32(2), hrows, rh, rw2, rs2)
-                        for cp_ in range(i32(0), i32(NCP), i32(1)):
-                            d_sweep(L, tid, i32(cp_), i32(cp_), i32(NCP), (i32(cp_) + i32(1)) < i32(NCP), a * i32(2), b * i32(2), hrows, real, rh, rw2, rs2, rslab)
-
-            if const_expr(COL):
-                if cm >= i32(3):
-                    if cm == i32(4):
-                        wait_early(L, tid, w, st, g, flags, cuts, epoch)
-                        kstamp(rkt, bid, tid, ktime.T_AUX1)
-                    c0 = (cm == i32(4)).select(i32(NCP) - kc, i32(0))
-                    c1 = (cm == i32(3)).select(i32(NCP) - kc, i32(NCP))
-                    dc_enter(L, tid, c0, c1, i32(0), i32(2 * U), hrows, rh, rw2, rs2)
-                    for cp_ in range(c0, c1, i32(1)):
-                        dc_sweep(L, tid, i32(cp_), i32(cp_) - c0, c1, (i32(cp_) + i32(1)) < c1, i32(0), i32(2 * U), hrows, real, rh, rw2, rs2, rslab)
-
-        return phases_c if CHAIN else phases_dpu if cfg.DPU else phases_dp1 if DP1C else phases
-
-    # ---- chain seams: the owner of tile st (its last rank) polls the EARLY flags of the lower ranks that hold units
-    #      of it: lane i looks at rank w - 1 - i (its cut words say whether it holds units of the tile; at most
-    #      U < 256 ranks do).  An early flag is set by a workgroup in front of everything it waits for and depends on
-    #      nothing: the wait graph has depth 1.  A deadline sets the status word (ZMoe.finish relaunches / raises).
-    @flyc.jit
-    def wait_early(L, tid, w, st, g, flags, cuts, epoch):
-        rfl = rsrc(flags, (g + i32(1)) * i32(FLAG_STRIDE))
-        r = w - i32(1) - tid
-        cv = fx.Vector(bld(rsrc(cuts, (i32(CUT_HDR + 1) + g) * i32(4)), (r >= i32(0)).select((i32(CUT_HDR) + r) * i32(4), i32(OOB)), T.vec(2, T.i32), AUXF))
-        ca, cb = i32(cv[0]) & i32(CMASK), i32(cv[1]) & i32(CMASK)
-        need = (r >= i32(0)) & (fx.max(ca, st * i32(U)) < fx.min(cb, (st + i32(1)) * i32(U)))
-        fo = need.select((r + i32(1)) * i32(FLAG_STRIDE) + i32(EARLY_OFF), i32(OOB))
-        pend = i32(1)
-        t0 = now()
-        while (pend != i32(0)) & ((now() - t0) < fx.Int64(DEADLINE)):
-            if tid == i32(0):
-                lds_st(L, i32(LCTL), i32(0))
-            wait_lgkm0()
-            gpu.barrier()
-            f = i32(bld(rfl, fo, T.i32, AUXF))
-            if need & (f != epoch):
-                lds_st(L, i32(LCTL), i32(1))
-            wait_lgkm0()
-            gpu.barrier()
-            pend = uni(lds_ld(L, i32(LCTL)))
-            gpu.barrier()
-            if pend != i32(0):
-                rocdl.s_sleep(1)
-        if pend != i32(0):
-            bst(i32(1), rfl, (tid == i32(0)).select(i32(0), i32(OOB)), AUXF)  # status: deadline
+        return phases_dpu if cfg.DPU else phases_dp1 if DP1C else phases
 
     # ---- debug build only (cfg.dump_h): h[sorted row][neuron] of the piece, as the D sweeps read it
     @flyc.jit
@@ -1978,44 +1664,21 @@ def compile_zmoe(cfg: ZMoeConfig):
             n4 = (idx - row * per_row) * i32(4)
             # padding rows: 0 (their h is not computed for skipped row blocks, and not stored for one-block tiles)
             real_ = (i32(bld(rsid, (row < i32(BM)).select((st * i32(BM) + row) * i32(4), i32(OOB)), T.i32)) & i32(0xFFFFFF)) < M
-            if const_expr(HK):  # K32-major h scratch: the 4 neurons a C + n4 ..+4 of the row
-                nn = a * i32(C) + n4
-                v = bld(rh, ((row < nme * i32(16)) & (row < i32(BM)) & real_).select((nn >> i32(5)) * i32(HG) + row * i32(64) + (nn & i32(31)) * i32(2), i32(OOB)), T.vec(2, T.i32))
-            else:
-                v = bld(rh, ((row < nme * i32(16)) & (row < i32(BM)) & real_).select((row * i32(I) + a * i32(C) + n4) * i32(2), i32(OOB)), T.vec(2, T.i32))
+            v = bld(rh, ((row < nme * i32(16)) & (row < i32(BM)) & real_).select((row * i32(I) + a * i32(C) + n4) * i32(2), i32(OOB)), T.vec(2, T.i32))
             bst(v, rhd, (row < i32(BM)).select((st * i32(BM) + row) * i32(I * 2) + (a * i32(C) + n4) * i32(2), i32(OOB)))
 
     phases = [make_phases(n) for n in range(1, nm + 1)]
 
-    # cfg.fit: the phases of a tile with nme real row blocks, as an if / else chain: the compiler then knows that a tile
-    # runs ONE of them, and the rows of the blocks a short tile does not have are not kept in registers through its
-    # (wide) sweeps.  (With the sequence of independent ifs of the plain build the BM 128 fit build spilled 10 VGPRs.)
-    @flyc.jit
-    def run_phases(n, nme, L, tid, bid, rkt, a, b, toks, real, one, ksm, rx, rw1, rs1, rw2, rs2, rh, rslab):
-        if const_expr(n == nm):
-            if nme == i32(n):
-                phases[n - 1](L, tid, bid, rkt, a, b, toks, real, one, ksm, rx, rw1, rs1, rw2, rs2, rh, rslab)
-        else:
-            if nme == i32(n):
-                phases[n - 1](L, tid, bid, rkt, a, b, toks[:n], real[:n], one, ksm, rx, rw1, rs1, rw2, rs2, rh, rslab)
-            else:
-                run_phases(n + 1, nme, L, tid, bid, rkt, a, b, toks, real, one, ksm, rx, rw1, rs1, rw2, rs2, rh, rslab)
-
     # ---- one piece = (tile st, units [a, b)), partial -> slab st + w
     @flyc.jit
-    def piece(L, tid, bid, rkt, hcap, st, a, b, w, M, ksm, x, w1, s1, w2, s2, sorted_ids, sorted_e, ws, hs, dbg, direct, topk_ids, rtb, cm=None, g=None, flags=None, cuts=None, epoch=None, rcf=None, tlt=None, sbv=None, hbv=None, kc=None, fr=None):
+    def piece(L, tid, bid, rkt, hcap, st, a, b, w, M, ksm, x, w1, s1, w2, s2, sorted_ids, sorted_e, ws, hs, dbg, direct, topk_ids, rtb, fr=None):
         r16 = (tid % i32(64)) % i32(16)
         dm = direct != i32(0)  # a direct plan: the workgroup's own (plan_routes, plan_tokens), not the sorter's buffers
         if const_expr(bool(cfg.DPU)):  # cfg.dpu: the phases of such a build read bit 1 of ksm: a direct-plan call (phases_dpu)
             ksm = ksm | dm.select(i32(2), i32(0))
         if const_expr(KPASS):  # per-piece stamps: record g + 2 (st + w) of the debug buffer (two 64 B records per piece)
             rkt = [rkt, i32(gpu.grid_dim.x) + (st + w) * i32(2)]
-        if const_expr(FITS):  # the plan tail's sub-tile: first 16-row block in the sorted rows | real blocks << 24
-            ent = uni(bld(rcf, dm.select(i32(OOB), (tlt + st) * i32(4)), T.i32, AUXF))
-            b0, nbk = (ent & i32(0xFFFFFF)) * i32(16), ent >> i32(24)
-            e = uni(bld(rsrc(sorted_e), dm.select(i32(0), (b0 // i32(BM)) * i32(4)), T.i32))
-        else:
-            e = uni(bld(rsrc(sorted_e), dm.select(i32(0), st * i32(4)), T.i32))  # global expert id (the plan tail maps masked sorts)
+        e = uni(bld(rsrc(sorted_e), dm.select(i32(0), st * i32(4)), T.i32))  # global expert id (the plan tail maps masked sorts)
         rsid = rsrc(sorted_ids)
         if const_expr(DIRECT):
             te = i32(0)  # expert | rows << 10 | first row in SR << 20
@@ -2032,13 +1695,8 @@ def compile_zmoe(cfg: ZMoeConfig):
         toks, real = [], []
         for mi in range_constexpr(nm):
             r = i32(mi * 16) + r16
-            if const_expr(FITS):
-                roff = dm.select(i32(0), (b0 + r) * i32(4))
-            else:
-                roff = dm.select(i32(0), (st * i32(BM) + r) * i32(4))
+            roff = dm.select(i32(0), (st * i32(BM) + r) * i32(4))
             tok = i32(bld(rsid, roff, T.i32)) & i32(0xFFFFFF)
-            if const_expr(FITS):
-                tok = (i32(mi) < nbk).select(tok, M)  # rows behind the sub-tile: padding
             if const_expr(DIRECT):
                 tl = i32(lds_ld(L, sr + (r < cnt).select(r, i32(0)) * i32(4))) & i32(0xFFFFFF)
                 tok = dm.select((r < cnt).select(tl, M), tok)
@@ -2059,19 +1717,13 @@ def compile_zmoe(cfg: ZMoeConfig):
                     wait_lgkm0()
                 bar("p")
         nme = i32(1)  # 16-row blocks with real rows: the sorter pads an expert's rows at the END of its last tile
-        if const_expr(FITS):
-            nme = nbk
-            # one real row (rows are filled from 0, padding at the end): the tile's second row is padding
-            one = (uni(bld(rsid, dm.select(i32(0), (b0 + i32(1)) * i32(4)), T.i32)) & i32(0xFFFFFF)) >= M
-        else:
-            for mi in range_constexpr(1, nm):
-                head = uni(bld(rsid, dm.select(i32(0), (st * i32(BM) + i32(mi * 16)) * i32(4)), T.i32)) & i32(0xFFFFFF)
-                nme = nme + (head < M).select(i32(1), i32(0))
+        for mi in range_constexpr(1, nm):
+            head = uni(bld(rsid, dm.select(i32(0), (st * i32(BM) + i32(mi * 16)) * i32(4)), T.i32)) & i32(0xFFFFFF)
+            nme = nme + (head < M).select(i32(1), i32(0))
         if const_expr(DIRECT):
             nme = dm.select(fx.max(i32(1), fx.min(i32(nm), (cnt + i32(15)) // i32(16))), nme)
-        if const_expr(not FITS):
-            # one real row (rows are filled from 0, padding at the end): the tile's second row is padding
-            one = (uni(bld(rsid, dm.select(i32(0), (st * i32(BM) + i32(1)) * i32(4)), T.i32)) & i32(0xFFFFFF)) >= M
+        # one real row (rows are filled from 0, padding at the end): the tile's second row is padding
+        one = (uni(bld(rsid, dm.select(i32(0), (st * i32(BM) + i32(1)) * i32(4)), T.i32)) & i32(0xFFFFFF)) >= M
         if const_expr(DIRECT):
             one = dm.select(cnt == i32(1), one)
         rx = rsrc(x, M * i32(H * 2))
@@ -2079,40 +1731,22 @@ def compile_zmoe(cfg: ZMoeConfig):
         rw2 = rsrc(w2 + fx.Int64(e) * fx.Int64(cfg.w2_bytes), i32(cfg.w2_bytes))
         rs1 = rsrc(s1 + fx.Int64(e) * fx.Int64(cfg.s1_bytes), i32(cfg.s1_bytes)) if FP4 else None
         rs2 = rsrc(s2 + fx.Int64(e) * fx.Int64(cfg.s2_bytes), i32(cfg.s2_bytes)) if FP4 else None
-        if const_expr(FITS):  # slabs of sub-tiles: the stride of their height
-            rslab = rsrc(ws + fx.Int64(st + w) * fx.Int64(sbv), sbv)
-        elif const_expr(COL):  # the rank behind a column seam writes its column passes into the slab of the rank in front
-            rslab = rsrc(ws + fx.Int64(st + w - (cm == i32(4)).select(i32(1), i32(0))) * fx.Int64(SB), i32(SB))
-        else:
-            rslab = rsrc(ws + fx.Int64(st + w) * fx.Int64(SB), i32(SB))
+        rslab = rsrc(ws + fx.Int64(st + w) * fx.Int64(SB), i32(SB))
         # h scratch of this workgroup (BM rows x I, bf16), plain stores and loads.  The slot is (physical XCD,
         # launch id of a worker, < hcap = the workers the buffer was sized for): unique per workgroup and the same
         # for every g, and its cache lines are only ever touched from one XCD, so a plain load
         # reads what this piece stored.
         xcd = uni(xcc_id()) % i32(cfg.XCDS)
-        if const_expr(CHAIN):
-            # a cut tile's h: the tile's shared slot (behind the XCDS * hcap private ones), written by every rank that
-            # holds units of it, read by its owner.  Whole tiles keep the private scratch.
-            rh = rsrc(hs + fx.Int64((cm != i32(0)).select(i32(cfg.XCDS) * hcap + st, xcd * hcap + bid)) * fx.Int64(cfg.h_bytes), i32(cfg.h_bytes))
+        rh = rsrc(hs + fx.Int64(xcd * hcap + bid) * fx.Int64(cfg.h_bytes), i32(cfg.h_bytes))
+        if const_expr(FRONT):
+            fr5 = [fr[0], fr[1], fr[2], fr[3], st + w, fr[4]]
             for n in range_constexpr(1, nm + 1):
                 if nme == i32(n):
-                    phases[n - 1](L, tid, bid, rkt, a, b, toks, real, one, ksm, rx, rw1, rs1, rw2, rs2, rh, rslab, cm, w, st, g, flags, cuts, epoch, i32(0) if kc is None else kc)
+                    phases[n - 1](L, tid, bid, rkt, a, b, toks, real, one, ksm, rx, rw1, rs1, rw2, rs2, rh, rslab, fr5)
         else:
-            if const_expr(FITS):  # h scratch slots of sub-tiles: the stride of their height (as the slabs)
-                rh = rsrc(hs + fx.Int64(xcd * hcap + bid) * fx.Int64(hbv), hbv)
-            else:
-                rh = rsrc(hs + fx.Int64(xcd * hcap + bid) * fx.Int64(cfg.h_bytes), i32(cfg.h_bytes))
-            if const_expr(FITS):
-                run_phases(1, nme, L, tid, bid, rkt, a, b, toks, real, one, ksm, rx, rw1, rs1, rw2, rs2, rh, rslab)
-            elif const_expr(FRONT):
-                fr5 = [fr[0], fr[1], fr[2], fr[3], st + w, fr[4]]
-                for n in range_constexpr(1, nm + 1):
-                    if nme == i32(n):
-                        phases[n - 1](L, tid, bid, rkt, a, b, toks, real, one, ksm, rx, rw1, rs1, rw2, rs2, rh, rslab, fr5)
-            else:
-                for n in range_constexpr(1, nm + 1):
-                    if nme == i32(n):
-                        phases[n - 1](L, tid, bid, rkt, a, b, toks, real, one, ksm, rx, rw1, rs1, rw2, rs2, rh, rslab)
+            for n in range_constexpr(1, nm + 1):
+                if nme == i32(n):
+                    phases[n - 1](L, tid, bid, rkt, a, b, toks, real, one, ksm, rx, rw1, rs1, rw2, rs2, rh, rslab)
         if cfg.dump_h:
             dump_h(tid, st, a, b, nme, rh, rsrc(dbg), rsid, M)
 
@@ -2232,11 +1866,8 @@ def compile_zmoe(cfg: ZMoeConfig):
         wait_lgkm0()  # my reads are done before the scratch is written again
         return pre, uni(all_)
 
-    def _hx(hx):  # rows of a token-plan tile: the build's BM, or (cfg.fit) the height the plan picked
-        return i32(BM) if hx is None else hx
-
     @flyc.jit
-    def plan_tokens(L, tid, M, topk_ids, rtb, rmk, g):
+    def plan_tokens(L, tid, M, topk_ids, rtb, rmk):
         ids, val = own_ids(tid, M, topk_ids)
         mk = [fx.Vector(bld(rmk, i32(16 * h_), v4i())) for h_ in range(2)]  # the expert mask: 256 bits, wave-uniform
         dup = val[0] & (tid < i32(0))
@@ -2266,17 +1897,9 @@ def compile_zmoe(cfg: ZMoeConfig):
                 c_ = c_ + ((i32(rd[c]) >> sh) & i32(1))
             rc = yield [c_]
         cnt = rc[0] if isinstance(rc, (list, tuple)) else rc
-        if const_expr(FIT):
-            # 16-row tiles | BM-row tiles << 16 of every expert, one prefix sum; BM-row tiles iff the 16-row tiles exceed the grid
-            pre, tot = prefix_sum(L, tid, ((cnt + i32(15)) // i32(16)) | (((cnt + i32(BM - 1)) // i32(BM)) << i32(16)))
-            tall = (tot & i32(0xFFFF)) > g
-            first = tall.select(pre >> i32(16), pre & i32(0xFFFF))
-            nt = tall.select(tot >> i32(16), tot & i32(0xFFFF))
-            bst(cnt | (first << i32(12)) | (tall.select(i32(1), i32(0)) << i32(24)), rtb, tid * i32(4))
-        else:
-            first, nt = prefix_sum(L, tid, (cnt + i32(BM - 1)) // i32(BM))
-            # (the table is read behind a s_waitcnt vmcnt(0) + barrier: tile_direct, or drain() in front of the reduction)
-            bst(cnt | (first << i32(12)), rtb, tid * i32(4))
+        first, nt = prefix_sum(L, tid, (cnt + i32(BM - 1)) // i32(BM))
+        # (the table is read behind a s_waitcnt vmcnt(0) + barrier: tile_direct, or drain() in front of the reduction)
+        bst(cnt | (first << i32(12)), rtb, tid * i32(4))
         return nt | (uni(lds_ld(L, i32(SC_X + 4))) << i32(16))
 
     @flyc.jit
@@ -2288,31 +1911,19 @@ def compile_zmoe(cfg: ZMoeConfig):
         tb = i32(bld(rtb, tid * i32(4), T.i32))  # lane e: expert e
         ids, val = own_ids(tid, M, topk_ids)  # lane t: token t (issued with the table load: one round trip)
         cnt, first = tb & i32(0xFFF), tb >> i32(12)
-        if const_expr(FIT):  # the expert's tile height: bit 24 of its entry (BM rows), else 16
-            first = first & i32(0xFFF)
-            sh = ((tb >> i32(24)) & i32(1)).select(i32(BM.bit_length() - 1), i32(4))
-            hit = (first <= st) & (st < first + ((cnt + (i32(1) << sh) - i32(1)) >> sh))
-            lds_st(hit.select(L + i32(SC_X), L + i32(SC_DUMP) + tid * i32(16)), 0, tid | ((st - first) << i32(10)) | (cnt << i32(16)) | (sh << i32(28)))
-            wait_lgkm0()
-            bar("p")
-            x_ = uni(lds_ld(L, i32(SC_X)))
-            hx = i32(1) << ((x_ >> i32(28)) & i32(7))
-            e, r0, ce = x_ & i32(0x3FF), ((x_ >> i32(10)) & i32(0x3F)) * hx, (x_ >> i32(16)) & i32(0xFFF)
-        else:
-            hx = None
-            hit = (first <= st) & (st < first + (cnt + i32(BM - 1)) // i32(BM))
-            lds_st(hit.select(L + i32(SC_X), L + i32(SC_DUMP) + tid * i32(16)), 0, tid | ((st - first) << i32(10)) | (cnt << i32(16)))
-            wait_lgkm0()
-            bar("p")
-            x_ = uni(lds_ld(L, i32(SC_X)))
-            e, r0, ce = x_ & i32(0x3FF), ((x_ >> i32(10)) & i32(0x3F)) * i32(BM), x_ >> i32(16)
+        hit = (first <= st) & (st < first + (cnt + i32(BM - 1)) // i32(BM))
+        lds_st(hit.select(L + i32(SC_X), L + i32(SC_DUMP) + tid * i32(16)), 0, tid | ((st - first) << i32(10)) | (cnt << i32(16)))
+        wait_lgkm0()
+        bar("p")
+        x_ = uni(lds_ld(L, i32(SC_X)))
+        e, r0, ce = x_ & i32(0x3FF), ((x_ >> i32(10)) & i32(0x3F)) * i32(BM), x_ >> i32(16)
         mine = names(ids, val, e)
         row, _ = prefix_sum(L, tid, mine.select(i32(1), i32(0)))
         row = row - r0
-        lds_st((mine & (row >= i32(0)) & (row < _hx(hx))).select(L + i32(SC_SR) + row * i32(4), L + i32(SC_DUMP) + tid * i32(16)), 0, tid)
+        lds_st((mine & (row >= i32(0)) & (row < i32(BM))).select(L + i32(SC_SR) + row * i32(4), L + i32(SC_DUMP) + tid * i32(16)), 0, tid)
         wait_lgkm0()
         bar("p")
-        return e | (fx.min(_hx(hx), ce - r0) << i32(10))
+        return e | (fx.min(i32(BM), ce - r0) << i32(10))
 
     @flyc.jit
     def route_direct(L, tid, t, M, topk_ids, rtb):
@@ -2347,11 +1958,7 @@ def compile_zmoe(cfg: ZMoeConfig):
             tot = [tot[i] + i32(v_[i]) for i in range(4)]
         for s_ in range_constexpr(K):
             row = uni((tot[s_ // 2] >> i32(16 * (s_ % 2))) & i32(0xFFFF))
-            if const_expr(FIT):
-                sh = ((tbs[s_] >> i32(24)) & i32(1)).select(i32(BM.bit_length() - 1), i32(4))
-                lds_st(L, i32(SC_RP + 4 * s_), oke[s_].select((((tbs[s_] >> i32(12)) & i32(0xFFF)) + (row >> sh)) | ((row & ((i32(1) << sh) - i32(1))) << i32(16)), i32(-1)))
-            else:
-                lds_st(L, i32(SC_RP + 4 * s_), oke[s_].select(((tbs[s_] >> i32(12)) + row // i32(BM)) | ((row % i32(BM)) << i32(16)), i32(-1)))
+            lds_st(L, i32(SC_RP + 4 * s_), oke[s_].select(((tbs[s_] >> i32(12)) + row // i32(BM)) | ((row % i32(BM)) << i32(16)), i32(-1)))
         wait_lgkm0()
         bar("p")
 
@@ -2390,10 +1997,10 @@ def compile_zmoe(cfg: ZMoeConfig):
             base = base + (pend == i32(0)).select(i32(256), i32(0))
         return (base < ge).select(i32(1), i32(0))  # 0 = all workers done; 1 = deadline
 
-    def slab_row(rs, ok, col, j, sb=None):  # quad `col` of the token's row in the slab of the tile's j-th writer
+    def slab_row(rs, ok, col, j):  # quad `col` of the token's row in the slab of the tile's j-th writer
         if RQ:  # block-contiguous slab: the quad's record, then the quad in it (the row's part is in the resource)
-            return bld(rs, ok.select(blk_unit(col >> i32(2)) + j * (i32(SB) if sb is None else sb), i32(OOB)), v4f(), AUXR)
-        return bld(rs, ok.select(col * i32(4) + j * (i32(SB) if sb is None else sb), i32(OOB)), v4f(), AUXR)
+            return bld(rs, ok.select(blk_unit(col >> i32(2)) + j * i32(SB), i32(OOB)), v4f(), AUXR)
+        return bld(rs, ok.select(col * i32(4) + j * i32(SB), i32(OOB)), v4f(), AUXR)
 
     def vsum(acc, parts):  # parts = (slab row, routing weight); all loads are issued before the first add
         for part, wt in parts:
@@ -2402,29 +2009,25 @@ def compile_zmoe(cfg: ZMoeConfig):
 
     # half-precision slab: quad `col` of a row lives in the 16 B slot (col // 8) * 4 + col % 4, in its dwords 0, 1
     # (even block of the pair: col % 8 < 4) or 2, 3 (odd block)
-    def slab_slot(rs, ok, slot, j, sb=None):
+    def slab_slot(rs, ok, slot, j):
         if RQ:
-            return fx.Vector(bld(rs, ok.select(blk_unit(slot) + j * (i32(SB) if sb is None else sb), i32(OOB)), v4i(), AUXR))
-        return fx.Vector(bld(rs, ok.select(slot * i32(16) + j * (i32(SB) if sb is None else sb), i32(OOB)), v4i(), AUXR))
+            return fx.Vector(bld(rs, ok.select(blk_unit(slot) + j * i32(SB), i32(OOB)), v4i(), AUXR))
+        return fx.Vector(bld(rs, ok.select(slot * i32(16) + j * i32(SB), i32(OOB)), v4i(), AUXR))
 
-    def slab_quad(rs, ok, col, j, sb=None, cst=None, s=None):  # one quad of a slot (the reducer path of small shares)
+    def slab_quad(rs, ok, col, j, cst=None, s=None):  # one quad of a slot (the reducer path of small shares)
         sl = (col // i32(8)) * i32(4) + col % i32(4)
-        d, odd = slab_slot(rs, ok, sl, j, sb), (col & i32(4)) != i32(0)
+        d, odd = slab_slot(rs, ok, sl, j), (col & i32(4)) != i32(0)
         cf = None if cst is None else cs_ld(cst, sl * i32(32) + odd.select(i32(16), i32(0)), s)  # slab_cs: the quad's four channel factors
-        return _widen2(odd.select(fx.Int32(d[2]), fx.Int32(d[0])), odd.select(fx.Int32(d[3]), fx.Int32(d[1])), HALF, _q15_scale(d) if HALF == "q15" else None, cf)
+        return _widen2(odd.select(fx.Int32(d[2]), fx.Int32(d[0])), odd.select(fx.Int32(d[3]), fx.Int32(d[1])), _q15_scale(d), cf)
 
     def vsum2(acc, parts):  # parts = (slot, routing weight[, channel factors]) -> the sums of its two quads, fp32, same order as vsum
         a0, a1 = acc
         for d, wt, *cf in parts:
-            if HALF == "q15":  # the routing weight goes into the slot's factor: one multiply per value
-                sc = _q15_scale(d) * fx.Float32(fx.Vector(wt)[0])
-                if cf:  # slab_cs: ... times the channel's own factor (a power of two: exact; 1.0 = the bits of plain q15)
-                    a0, a1 = a0 + _widen2(d[0], d[1], HALF, sc, cf[0][0]), a1 + _widen2(d[2], d[3], HALF, sc, cf[0][1])
-                    continue
-                a0, a1 = a0 + _widen2(d[0], d[1], HALF, sc), a1 + _widen2(d[2], d[3], HALF, sc)
+            sc = _q15_scale(d) * fx.Float32(fx.Vector(wt)[0])  # the routing weight goes into the slot's factor: one multiply per value
+            if cf:  # slab_cs: ... times the channel's own factor (a power of two: exact; 1.0 = the bits of plain q15)
+                a0, a1 = a0 + _widen2(d[0], d[1], sc, cf[0][0]), a1 + _widen2(d[2], d[3], sc, cf[0][1])
                 continue
-            a0 = a0 + _widen2(d[0], d[1], HALF) * wt
-            a1 = a1 + _widen2(d[2], d[3], HALF) * wt
+            a0, a1 = a0 + _widen2(d[0], d[1], sc), a1 + _widen2(d[2], d[3], sc)
         return [a0, a1]
 
     # ---- ZMoeConfig.slab_cs, the reducers' side.  The weights the sweeps read have 2^-s folded into the scales of W2
@@ -2537,7 +2140,7 @@ def compile_zmoe(cfg: ZMoeConfig):
             wl = pc.select((tile + i32(1)) * i32(U) - i32(1), (tile + i32(1)) * i32(U) * ge - i32(1)) // dv
         return wf, wl
 
-    def red_routes(dmode, L, t, M, nv0, T_, kq, ge, ws, sorted_ids, sorted_w, rmeta, direct, topk_w, rc, tab, two, spu, lvv=None, sb=None):
+    def red_routes(dmode, L, t, M, nv0, T_, kq, ge, ws, sorted_ids, sorted_w, rmeta, direct, topk_w, rc, tab, two, spu):
         """Token row t -> (rows, wts, nwmax): per route the resource over the token's row in the slabs of the tile's
         writers and the routing weight; the most writers of a route.
         dmode (compile time): the direct plan: (tile, row) of a route from the LDS plan (RP), its weight from topk_w.
@@ -2556,14 +2159,7 @@ def compile_zmoe(cfg: ZMoeConfig):
             sid = [bld(rsid, inr[s].select(pos[s] * i32(4), i32(OOB)), T.i32) for s in range(K)]
             wgt = [bld(rsw, inr[s].select(pos[s] * i32(4), i32(OOB)), T.f32) for s in range(K)]
             # the plan's cut table: (first writer, writers) of the route's tile
-            if FITS and lvv is not None:  # the route's sub-tile: slot (sorter tile, sub-tile of it) -> (tile, first writer | writers)
-                rw_ = [pos[s] % i32(BM) for s in range(K)]
-                slot = [(pos[s] // i32(BM)) * (i32(nm) >> lvv) + (rw_[s] >> (lvv + i32(4))) for s in range(K)]
-                te2 = [bld(rc, inr[s].select((two + slot[s] * i32(2)) * i32(4), i32(OOB)), T.vec(2, T.i32), AUXF) for s in range(K)]
-                ltv = [uni(fx.Vector(v)[0]) for v in te2]
-                twv = [fx.Vector(v)[1] for v in te2]
-            else:
-                twv = [bld(rc, (tab & inr[s]).select((two + pos[s] // i32(BM)) * i32(4), i32(OOB)), T.i32, AUXF) for s in range(K)]
+            twv = [bld(rc, (tab & inr[s]).select((two + pos[s] // i32(BM)) * i32(4), i32(OOB)), T.i32, AUXF) for s in range(K)]
             sid = [uni(v) for v in sid]
             twv = [uni(v) for v in twv]
         rows, nws, wts = [], [], []
@@ -2580,8 +2176,6 @@ def compile_zmoe(cfg: ZMoeConfig):
                 valid = inr[s] & (sid[s] == (i32(s << 24) | t))
                 tile = pos[s] // i32(BM)
                 row = pos[s] - tile * i32(BM)
-                if FITS and lvv is not None:
-                    tile, row = ltv[s], rw_[s] & ((i32(16) << lvv) - i32(1))
             if PCUT and dmode:  # pass-aligned cut (direct plan only: spu = 0 in every sorter-plan call): shares of spu units
                 wf, wl = tile_writers_p(tile, kq, Td, ge, spu)
             else:
@@ -2595,16 +2189,10 @@ def compile_zmoe(cfg: ZMoeConfig):
             # the resource ends with the last writer, so j >= nw (and every j of an invalid route) loads 0
             if RQ:  # block-contiguous slab: the row's part of the address is its row block and its place in a record
                 rb = blk_row(row)
-                if sb is None:
-                    rows.append(rsrc(ws + fx.Int64(tile + wf) * fx.Int64(SB) + fx.Int64(rb), valid.select(nw * i32(SB) - rb, i32(0))))
-                else:
-                    rows.append(rsrc(ws + fx.Int64(tile + wf) * fx.Int64(sb) + fx.Int64(rb), valid.select(nw * sb - rb, i32(0))))
-            elif sb is None:
+                rows.append(rsrc(ws + fx.Int64(tile + wf) * fx.Int64(SB) + fx.Int64(rb), valid.select(nw * i32(SB) - rb, i32(0))))
+            else:
                 base = ws + fx.Int64(tile + wf) * fx.Int64(SB) + fx.Int64(row * i32(SROW))
                 rows.append(rsrc(base, valid.select(nw * i32(SB) - row * i32(SROW), i32(0))))
-            else:  # cfg.fit, sorter plan: the slab stride of the sub-tiles' height
-                base = ws + fx.Int64(tile + wf) * fx.Int64(sb) + fx.Int64(row * i32(SROW))
-                rows.append(rsrc(base, valid.select(nw * sb - row * i32(SROW), i32(0))))
             nws.append(nw)
             wts.append(fx.Vector.from_elements([valid.select(fx.Float32(wgt[s]), fx.Float32(0.0))] * 4, fx.Float32))
         nwmax = nws[0]
@@ -2613,7 +2201,7 @@ def compile_zmoe(cfg: ZMoeConfig):
         return rows, wts, nwmax
 
     @flyc.jit
-    def red_sum(L, tid, q, qt, t, rows, wts, nwmax, ry, ymx, yrt, sb=None, cx=None):
+    def red_sum(L, tid, q, qt, t, rows, wts, nwmax, ry, ymx, yrt, cx=None):
         """y[t][quads q .. qt) = the routes' slab rows, summed in a fixed order.  Half-precision slab: -> (ymx, yrt)
         updated: per lane the largest |sum| it stored, as fp32 bits, and whether any of its sums had a route.
         cx (ZMoeConfig.slab_cs; None: plain q15): [the layer's table, the experts' own or None, ..] (see make_tail)."""
@@ -2637,12 +2225,12 @@ def compile_zmoe(cfg: ZMoeConfig):
                 csr = cs_routes(cx, t) if cx[1] is not None else None
                 for r_, sta in range(i32(0), (nwmax + P - i32(1)) // P, i32(1), init=[zero]):
                     j = i32(r_) * P + jl
-                    res1 = yield [vsum(sta[0] if isinstance(sta, (list, tuple)) else sta, [(slab_quad(rows[s], okl, col // i32(4), j, sb, csr, s), wts[s]) for s in range_constexpr(K)])]
+                    res1 = yield [vsum(sta[0] if isinstance(sta, (list, tuple)) else sta, [(slab_quad(rows[s], okl, col // i32(4), j, csr, s), wts[s]) for s in range_constexpr(K)])]
                 r1 = fx.Vector(res1[0] if isinstance(res1, (list, tuple)) else res1) * tlq
             else:
                 for r_, sta in range(i32(0), (nwmax + P - i32(1)) // P, i32(1), init=[zero]):
                     j = i32(r_) * P + jl
-                    res1 = yield [vsum(sta[0] if isinstance(sta, (list, tuple)) else sta, [((slab_quad if HALF else slab_row)(rows[s], okl, col // i32(4) if HALF else col, j, sb), wts[s]) for s in range_constexpr(K)])]
+                    res1 = yield [vsum(sta[0] if isinstance(sta, (list, tuple)) else sta, [((slab_quad if HALF else slab_row)(rows[s], okl, col // i32(4) if HALF else col, j), wts[s]) for s in range_constexpr(K)])]
                 r1 = res1[0] if isinstance(res1, (list, tuple)) else res1
             lds_st(L, tid * i32(16), r1, 16)
             if tid == i32(0):
@@ -2673,7 +2261,7 @@ def compile_zmoe(cfg: ZMoeConfig):
                     slot, cq, okh = cs_batch(i32(qb_), qt, t, tid)
                     tl = cs_tl(cx[0], slot)
                     for j_, sta in range(i32(0), nwmax, i32(1), init=[zero] * (2 * RNH)):
-                        lds = [[(slab_slot(rows[s], okh[b], slot[b], i32(j_), sb), wts[s]) + cs_slot(cst, slot[b], s) for s in range_constexpr(K)] for b in range_constexpr(RNH)]
+                        lds = [[(slab_slot(rows[s], okh[b], slot[b], i32(j_)), wts[s]) + cs_slot(cst, slot[b], s) for s in range_constexpr(K)] for b in range_constexpr(RNH)]
                         res = yield [a_ for b in range_constexpr(RNH) for a_ in vsum2([sta[2 * b], sta[2 * b + 1]], lds[b])]
                     ymx = cs_store(res, tl, ry, t, cq, okh, ymx)
                     yrt = yrt | (okh[0] & (nwmax > i32(0))).select(i32(1), i32(0))
@@ -2687,7 +2275,7 @@ def compile_zmoe(cfg: ZMoeConfig):
                     okh = [(i32(qb_) + i32(512 * b) + (tid // i32(4)) * i32(8)) < qt for b in range_constexpr(RNH)]
                     # one round per writer index, summed in fp32 in a fixed order: writer index, then slot
                     for j_, sta in range(i32(0), nwmax, i32(1), init=[zero] * (2 * RNH)):
-                        lds = [[(slab_slot(rows[s], okh[b], slot[b], i32(j_), sb), wts[s]) for s in range_constexpr(K)] for b in range_constexpr(RNH)]
+                        lds = [[(slab_slot(rows[s], okh[b], slot[b], i32(j_)), wts[s]) for s in range_constexpr(K)] for b in range_constexpr(RNH)]
                         res = yield [a_ for b in range_constexpr(RNH) for a_ in vsum2([sta[2 * b], sta[2 * b + 1]], lds[b])]
                     for h in range_constexpr(2 * RNH):
                         y2 = fx.Vector.from_elements([pack_bf16x2(res[h][0], res[h][1]), pack_bf16x2(res[h][2], res[h][3])], fx.Int32)
@@ -2703,7 +2291,7 @@ def compile_zmoe(cfg: ZMoeConfig):
                     # a fixed order (independent of arrival): writer index, then slot.
                     for j_, sta in range(i32(0), nwmax, i32(1), init=[zero] * RNB):
                         j = i32(j_)
-                        parts = [[(slab_row(rows[s], oks[h], cols[h], j, sb), wts[s]) for s in range_constexpr(K)] for h in range_constexpr(RNB)]
+                        parts = [[(slab_row(rows[s], oks[h], cols[h], j), wts[s]) for s in range_constexpr(K)] for h in range_constexpr(RNB)]
                         res = yield [vsum(sta[h], parts[h]) for h in range_constexpr(RNB)]
                     for h in range_constexpr(RNB):
                         y2 = fx.Vector.from_elements([pack_bf16x2(res[h][0], res[h][1]), pack_bf16x2(res[h][2], res[h][3])], fx.Int32)
@@ -2712,13 +2300,13 @@ def compile_zmoe(cfg: ZMoeConfig):
 
     def make_tail(dmode):
         @flyc.jit
-        def reduce_share(L, tid, q, q1, rows0, wts0, nwmax0, M, nv0, T_, kq, ge, sorted_ids, sorted_w, rmeta, ws, y, direct, topk_w, topk_ids, rtb, rc, tab, two, spu, rflags, lvv=None, sb=None, cx=None):
+        def reduce_share(L, tid, q, q1, rows0, wts0, nwmax0, M, nv0, T_, kq, ge, sorted_ids, sorted_w, rmeta, ws, y, direct, topk_w, topk_ids, rtb, rc, tab, two, spu, rflags, cx=None):
             """Quads [q, q1) of y.  rows0, wts0, nwmax0: the routes of the first segment, made before the flag wait.
             cx (ZMoeConfig.slab_cs; None: plain q15): the channel factors' tables (see tail, cs_routes)."""
             ry = rsrc(y, M * i32(H * 2))
             t = q // i32(HQ)
             qt = fx.min(q1, (t + i32(1)) * i32(HQ))
-            ymx, yrt = red_sum(L, tid, q, qt, t, rows0, wts0, nwmax0, ry, i32(0), i32(0), sb, cx)
+            ymx, yrt = red_sum(L, tid, q, qt, t, rows0, wts0, nwmax0, ry, i32(0), i32(0), cx)
             q = qt
             while q < q1:  # the further token rows of a share that crosses rows
                 t = q // i32(HQ)
@@ -2726,19 +2314,17 @@ def compile_zmoe(cfg: ZMoeConfig):
                 if const_expr(dmode and D2):
                     if direct == i32(2):
                         route_direct(L, tid, t, M, topk_ids, rtb)
-                rows, wts, nwmax = red_routes(dmode, L, t, M, nv0, T_, kq, ge, ws, sorted_ids, sorted_w, rmeta, direct, topk_w, rc, tab, two, spu, lvv, sb)
-                ymx, yrt = red_sum(L, tid, q, qt, t, rows, wts, nwmax, ry, ymx, yrt, sb, cx)
+                rows, wts, nwmax = red_routes(dmode, L, t, M, nv0, T_, kq, ge, ws, sorted_ids, sorted_w, rmeta, direct, topk_w, rc, tab, two, spu)
+                ymx, yrt = red_sum(L, tid, q, qt, t, rows, wts, nwmax, ry, ymx, yrt, cx)
                 q = qt
             if const_expr(HALF is not None):
-                # Range check of the half-precision slab, on the fp32 sums of this reducer's share:
-                #   a sum that is not finite: a partial beyond the format's largest value became an infinity (inf + x = inf,
-                #     inf - inf = NaN, 0 inf = NaN: none can hide), or the result itself is not finite;
-                #   f16 only: the share has routes and its largest |sum| is below 2^-10: the partials are near or below the
-                #     smallest normal f16 (6.1e-5), where the format keeps an absolute step of 6e-8 instead of 11 bits
-                #     (all the way to sums of exactly 0 for partials below 3e-8).
-                # Either sets status 8: ZMoe.finish() recomputes the call with fp32 partials.  No silent loss of range.
+                # Range check of the half-precision slab, on the fp32 sums of this reducer's share.  A sum that is not
+                # finite sets status 8, and ZMoe.finish() recomputes the call with fp32 partials.  Either a partial
+                # beyond the format's largest value became an infinity (inf + x = inf, inf - inf = NaN, 0 inf = NaN:
+                # none can hide), or the result itself is not finite.
                 # "any lane" through LDS (as the flag wait's poll word): [0] a sum with a route, [1] one of at least 2^-10,
-                # [2] one that is not finite
+                # [2] one that is not finite.  Only [2] is read.  The stores of [0] and [1] are kept because removing
+                # them would change the instructions of every build with this slab.
                 if tid == i32(0):
                     lds_st(L, i32(0), fx.Vector.filled(4, 0, fx.Int32), 16)
                 wait_lgkm0()
@@ -2753,8 +2339,6 @@ def compile_zmoe(cfg: ZMoeConfig):
                 bar("r")
                 seen = fx.Vector(lds_ld(L, i32(0), v4i(), 16))
                 out = uni(seen[2]) != i32(0)
-                if const_expr(HALF == "f16"):
-                    out = out | ((uni(seen[0]) != i32(0)) & (uni(seen[1]) == i32(0)))
                 bst(i32(8), rflags, (out & (tid == i32(0))).select(i32(0), i32(OOB)), AUXF)
 
         @flyc.jit
@@ -2768,17 +2352,7 @@ def compile_zmoe(cfg: ZMoeConfig):
                 kq = fx.max(kq, i32(0))
             two = i32(0)
             rc = None
-            lvv, sb = None, None
-            if const_expr(not dmode and FITS):
-                # cfg.fit: the sub-tile table (slot -> tile, writers) is read also when the grid rule aligned the pieces
-                # (no cut table); header words 1, 2 = the grid | flags, level << 4, tiles << 8
-                h2 = fx.Vector(bld(rsrc(cuts, 32), i32(4), T.vec(2, T.i32), AUXF))
-                gp = uni(h2[0])
-                two = i32(cut_tw(0)) + gp
-                rc = rsrc(cuts, (two + gp + (nv0 // i32(BM)) * i32(2 * nm + 1)) * i32(4))
-                lvv = (uni(h2[1]) >> i32(4)) & i32(15)
-                sb = i32(SB) >> (i32(LVT) - lvv)  # slab stride: the sub-tiles' height
-            if const_expr(not dmode and not FITS):
+            if const_expr(not dmode):
                 gp = uni(fx.Vector(bld(rsrc(cuts, 32), tab.select(i32(0), i32(OOB)), T.vec(2, T.i32), AUXF))[1])
                 two = i32(cut_tw(0)) + gp
                 rc = rsrc(cuts, (two + T_ // i32(U)) * i32(4))
@@ -2801,7 +2375,7 @@ def compile_zmoe(cfg: ZMoeConfig):
             if const_expr(dmode and D2):
                 if direct == i32(2):
                     route_direct(L, tid, t0, M, topk_ids, rtb)
-            rows0, wts0, nwmax0 = red_routes(dmode, L, t0, M, nv0, T_, kq, ge, ws, sorted_ids, sorted_w, rmeta, direct, topk_w, rc, tab, two, spu, lvv, sb)
+            rows0, wts0, nwmax0 = red_routes(dmode, L, t0, M, nv0, T_, kq, ge, ws, sorted_ids, sorted_w, rmeta, direct, topk_w, rc, tab, two, spu)
             if const_expr(CS):  # the word of the channel factors' header: read here, in front of the flag wait
                 csw = uni(bld(rsrc(cx[0], i32(CSH)), 0, T.i32))
             pend = wait_workers(L, tid, (bad == i32(0)).select(ge, i32(0)), rflags, epoch)
@@ -2816,16 +2390,16 @@ def compile_zmoe(cfg: ZMoeConfig):
                     #   bit 0 clear  the layer's factors alone: the same loops, the sums times the layer's factors;
                     #   bit 0 set    a row has factors of its own: the loops with them per route (cs_routes), then the same.
                     if csw == i32(0):
-                        reduce_share(L, tid, q0, q1, rows0, wts0, nwmax0, M, nv0, T_, kq, ge, sorted_ids, sorted_w, rmeta, ws, y, direct, topk_w, topk_ids, rtb, rc, tab, two, spu, rflags, lvv, sb)
+                        reduce_share(L, tid, q0, q1, rows0, wts0, nwmax0, M, nv0, T_, kq, ge, sorted_ids, sorted_w, rmeta, ws, y, direct, topk_w, topk_ids, rtb, rc, tab, two, spu, rflags)
                     else:
                         rtl = rsrc(cx[0] + fx.Int64(CSH), i32(4 * H))
                         if (csw & i32(1)) != i32(0):
                             cxs = [rtl, rsrc(cx[0] + fx.Int64(CSH + 4 * H), i32(4 * E * H)), cx[1], rmeta, topk_ids, M, nv0, dmode]
-                            reduce_share(L, tid, q0, q1, rows0, wts0, nwmax0, M, nv0, T_, kq, ge, sorted_ids, sorted_w, rmeta, ws, y, direct, topk_w, topk_ids, rtb, rc, tab, two, spu, rflags, lvv, sb, cxs)
+                            reduce_share(L, tid, q0, q1, rows0, wts0, nwmax0, M, nv0, T_, kq, ge, sorted_ids, sorted_w, rmeta, ws, y, direct, topk_w, topk_ids, rtb, rc, tab, two, spu, rflags, cxs)
                         else:
-                            reduce_share(L, tid, q0, q1, rows0, wts0, nwmax0, M, nv0, T_, kq, ge, sorted_ids, sorted_w, rmeta, ws, y, direct, topk_w, topk_ids, rtb, rc, tab, two, spu, rflags, lvv, sb, [rtl, None])
+                            reduce_share(L, tid, q0, q1, rows0, wts0, nwmax0, M, nv0, T_, kq, ge, sorted_ids, sorted_w, rmeta, ws, y, direct, topk_w, topk_ids, rtb, rc, tab, two, spu, rflags, [rtl, None])
                 else:
-                    reduce_share(L, tid, q0, q1, rows0, wts0, nwmax0, M, nv0, T_, kq, ge, sorted_ids, sorted_w, rmeta, ws, y, direct, topk_w, topk_ids, rtb, rc, tab, two, spu, rflags, lvv, sb)
+                    reduce_share(L, tid, q0, q1, rows0, wts0, nwmax0, M, nv0, T_, kq, ge, sorted_ids, sorted_w, rmeta, ws, y, direct, topk_w, topk_ids, rtb, rc, tab, two, spu, rflags)
             else:
                 bst(bad * i32(3) + i32(1), rflags, (tid == i32(0)).select(i32(0), i32(OOB)), AUXF)  # status: 1 deadline, 4 no cut table for this grid
 
@@ -3030,18 +2604,10 @@ def compile_zmoe(cfg: ZMoeConfig):
                                     rws.append(rs_)
                                     wts2.append(wt_)
                                     nwm = fx.max(nwm, nw_)
-                                if const_expr("fthr" in XDBG):
-                                    tr0 = now()
                                 if gob:
                                     red_big_f(tid, lo, hi, t, rws, wts2, nwm, ry)
                                 else:
                                     red_sum(L, tid, sa, sb_, t, rws, wts2, nwm, ry, i32(0), i32(0))
-                                if const_expr("fthr" in XDBG):
-                                    # debug build: reads at half duty while a writer of the block still works
-                                    # (the frontier is not at the end): sleep as long as the row's sums took
-                                    tr1 = now()
-                                    while (f < i32(HQ)) & ((now() - tr1) < (tr1 - tr0)):
-                                        rocdl.s_sleep(1)
                             r = r + i32(1)
                         done = f
                     else:
@@ -3061,13 +2627,6 @@ def compile_zmoe(cfg: ZMoeConfig):
     tail_s = make_tail(False)
     tail_d = make_tail(True) if DIRECT else None
     tailf_s = make_tail_f() if FRONT else None
-
-    def chain_norm(k, uc, m1, h0, h2):
-        """Chain seams, the stage machine of a workgroup: skip the stages that hold nothing (stage 1: units [uc, m1))."""
-        for _ in range(3):
-            e = ((k == i32(0)) & (h0 == i32(0))) | ((k == i32(1)) & (uc >= m1)) | ((k == i32(2)) & (h2 == i32(0)))
-            k = e.select(k + i32(1), k)
-        return k, uc
 
     Shared = fx.struct(type("Shared", (), {"__annotations__": {"buf": fx.Array[fx.Int8, LDS_ALL, 16]}}))
 
@@ -3105,8 +2664,6 @@ def compile_zmoe(cfg: ZMoeConfig):
         cuts = num_valid + fx.Int64(CUT_OFF)  # the plan kernel's cut table: behind the sorter's row count (one buffer, one argument)
         rkt = ktime.rec_rsrc(dbg, i32(1 << 22) if KPASS else g) if cfg.ktime else None  # (kpass: the piece records lie behind the g workgroup records)
         kstamp(rkt, bid, tid, ktime.T_START)
-        if const_expr(BALFB):  # busy time of this workgroup: the clock at its entry (low word)
-            tb0 = uni(fx.Int32(now() & fx.Int64(0xFFFFFFFF)))
 
         # schedule: closed form from the workgroup id
         nv0 = uni(bld(rsrc(num_valid, 8), 0, T.i32))  # padded sorted rows
@@ -3124,25 +2681,13 @@ def compile_zmoe(cfg: ZMoeConfig):
                     pd = plan_routes(L, tid, M, topk_ids, rmk)
             if const_expr(D2):
                 if direct == i32(2):
-                    pd = plan_tokens(L, tid, M, topk_ids, rtb, rmk, g)
+                    pd = plan_tokens(L, tid, M, topk_ids, rtb, rmk)
             dm = direct != i32(0)
             nv0 = dm.select(i32(0), nv0)
             T_ = dm.select((pd & i32(0xFFFF)) * i32(U), T_)
             perr = pd >> i32(16)
-        rcf, lvv, tlt, sbv, hbv = None, None, None, None, None
-        if const_expr(FITS):  # the plan tail's tiles: header word 2 = flags | level << 4 | tiles << 8
-            ntt = nv0 // i32(BM)
-            rcf = rsrc(cuts, (i32(cut_tw(1)) + g + g + ntt * i32(2 * nm + 1)) * i32(4))
-            hf = uni(bld(rcf, (direct == i32(0)).select(i32(8), i32(OOB)), T.i32, AUXF))
-            lvv = (hf >> i32(4)) & i32(15)
-            tlt = i32(cut_tw(1)) + g - i32(1) + ntt * (i32(nm) >> lvv) * i32(2)  # the sub-tile table (piece)
-            sbv = (direct != i32(0)).select(i32(SB), i32(SB) >> (i32(LVT) - lvv))  # slab stride: the tiles' height
-            hbv = (direct != i32(0)).select(i32(cfg.h_bytes), i32(cfg.h_bytes) >> (i32(LVT) - lvv))  # ... and the h scratch slots'
-            if const_expr(HK):  # K32-major h scratch: a K32 group is BM rows whatever the tile's height: slots of the build's height
-                hbv = i32(cfg.h_bytes)
-            T_ = (direct != i32(0)).select(T_, (hf >> i32(8)) * i32(U))
         ge = fx.max(i32(1), fx.min(g, T_))  # at most one workgroup per unit
-        ksm = (T_ <= i32(cfg.CUS)).select(i32(1), i32(0))  # K split (make_phases): a call with no more units than CUs
+        ksm = i32(0)  # A build with the gated chain (nla="gate1") sets the gate of the call below.  No other build reads ksm.
         # Grid rule (auto != 0): seams are what a grid costs, so cut at tile boundaries when it pays.
         # With no more tiles than workgroups every tile is cut into k equal slices, k = the largest of 1, 2, 3, 4,
         # 8, 16, .. that the grid has room for (g // tiles): ge_a = tiles k workgroups, no workgroup crosses a tile
@@ -3162,7 +2707,7 @@ def compile_zmoe(cfg: ZMoeConfig):
         pays = (tiles * (i32(cfg.CUS) - ge_a) * i32(338)) < (i32(cfg.SEAM) * (i32(662 * cfg.CUS) + i32(338) * ge_a))
         # ... and only for tiles of near-equal cost (always so with the direct plan; else the plan kernel says)
         two = i32(cut_tw(1)) + g - i32(1)
-        rc = rcf if FITS else rsrc(cuts, (two + tiles) * i32(4))
+        rc = rsrc(cuts, (two + tiles) * i32(4))
         hdr = fx.Vector(bld(rc, (direct == i32(0)).select(i32(0), i32(OOB)), v4i(), AUXF))
         near = (direct != i32(0)) | ((uni(hdr[2]) & i32(2)) != i32(0))
         al = (auto != i32(0)) & (tiles > i32(0)) & (tiles <= g) & pays & near
@@ -3181,17 +2726,10 @@ def compile_zmoe(cfg: ZMoeConfig):
         tab = (direct == i32(0)) & (al.select(i32(1), i32(0)) == i32(0))
         bad = (tab & (uni(hdr[1]) != g)).select(i32(1), i32(0))  # a table made for another grid (the host op never does that)
         ge = tab.select(fx.max(i32(1), fx.min(g, uni(hdr[0]))), ge)
-        if const_expr(cfg.KBG):  # kbytes="gate": no phase of such a build reads ksm as the K split of `ksplit` (make_phases: KSP needs not KBP)
-            ksm = kb_gate(T_, ge, cfg.KBN).select(i32(1), i32(0))
-        if const_expr(cfg.NLG):  # nla="gate1": the deep one-unit ring iff every rank holds at most one unit (no K split in such a build)
-            ksm = kb_gate(T_, ge, 1).select(i32(1), i32(0))
+        if const_expr(cfg.NLG):  # nla="gate1": the deep one-unit ring iff every rank holds at most one unit
+            ksm = kb_gate(T_, ge).select(i32(1), i32(0))
         live = (bid < ge) & (bad == i32(0))  # workers = the first ge launch ids (assumed to start first: the docstring of zmoe.py), spread evenly over the XCDs
         w = live.select(xcd_rank(bid, ge, i32(cfg.XCDS), fx.min), bid)  # idle ids keep w >= ge
-        if const_expr(BAL):  # equal-time shares: the plan's table is made for rank = launch id, rotated (header word 2: bit 4, r0 << 5)
-            hb = uni(hdr[2])
-            wb = bid + ge - ((hb >> i32(5)) & i32(7))
-            wb = (wb >= ge).select(wb - ge, wb)
-            w = (live & tab & ((hb & i32(16)) != i32(0))).select(wb, w)
         u0, u1 = unit_range(w, T_, ge)
         tk = w // kq  # aligned: slice jk of tile tk
         jk = w - tk * kq
@@ -3217,46 +2755,13 @@ def compile_zmoe(cfg: ZMoeConfig):
             ts0 = now()
             while (((w // i32(STALL[3])) % i32(STALL[0])) == i32(STALL[1] % STALL[0])) & ((now() - ts0) < fx.Int64(STALL[2] * (TICKS_PER_S // 1_000_000))):
                 rocdl.s_sleep(1)
-        if const_expr(CHAIN):
-            # Chain seams: the kinds of my two cuts (kernel/cut.py) say what I do with the tiles at my ends.  Order:
-            #   stage 0  a chain cut on the right: my units of my last tile, gate / up only, h published, early flag;
-            #   stage 1  everything between: whole tiles and K-seam pieces, each with its own down projection;
-            #   stage 2  kind 1 on the left: I own the tile in front of / around my first unit: my units of it (possibly
-            #            none), the wait for the early flags of the lower ranks that hold the others, the down projection.
-            # What another workgroup waits for is published first, and the waiting work is the last a workgroup does.
-            cok = tab & live
-            mL = cok.select(uni(fx.Vector(cw)[0]).shrui(i32(ZC.CM_SH)), i32(0))
-            mR = cok.select(uni(fx.Vector(cw)[1]).shrui(i32(ZC.CM_SH)), i32(0))
-            u = live.select(tab.select(uni(fx.Vector(cw)[0]) & i32(CMASK), u0), i32(0))
-            u1 = live.select(tab.select(fx.min(uni(fx.Vector(cw)[1]) & i32(CMASK), T_), u1), i32(0))
-            tA = fx.max(u - i32(1), i32(0)) // i32(U)  # kind 1 on the left: the tile I own
-            tB = fx.max(u1 - i32(1), i32(0)) // i32(U)  # a chain cut on the right: the tile I publish my units of
-            rp = fx.max(u, tB * i32(U))
-            h0 = ((mR != i32(0)) & (rp < u1)).select(i32(1), i32(0))
-            ownl = mL == i32(1)
-            if const_expr(COL):  # a column seam on my left (kind 3 + k): I run the last k column passes of the tile in front of me
-                ownl = (mL == i32(1)) | (mL > i32(ZC.COL_K0))
-            h2 = ownl.select(i32(1), i32(0))
-            m1 = (mR != i32(0)).select(rp, u1)
-            k, uc = chain_norm(i32(0), ownl.select((tA + i32(1)) * i32(U), u), m1, h0, h2)
-            while k < i32(3):
-                k0, k2 = k == i32(0), k == i32(2)
-                st = k0.select(tB, k2.select(tA, uc // i32(U)))
-                a = k0.select(rp, k2.select(u, uc)) - st * i32(U)
-                b = k2.select(i32(U), k0.select(u1, fx.min(m1, (st + i32(1)) * i32(U))) - st * i32(U))
-                if const_expr(COL):
-                    cmv = k0.select((mR > i32(ZC.COL_K0)).select(i32(3), i32(1)), k2.select((mL > i32(ZC.COL_K0)).select(i32(4), i32(2)), i32(0)))
-                    piece(L, tid, bid, rkt, hcap, st, a, b, w, M, ksm, x, w1, s1, w2, s2, sorted_ids, sorted_e, ws, hs, dbg, direct, topk_ids, rtb, cmv, g, flags, cuts, epoch, None, None, None, None, k0.select(mR, mL) - i32(ZC.COL_K0))
-                else:
-                    piece(L, tid, bid, rkt, hcap, st, a, b, w, M, ksm, x, w1, s1, w2, s2, sorted_ids, sorted_e, ws, hs, dbg, direct, topk_ids, rtb, k0.select(i32(1), k2.select(i32(2), i32(0))), g, flags, cuts, epoch)
-                k, uc = chain_norm((k == i32(1)).select(k, k + i32(1)), (k == i32(1)).select(st * i32(U) + b, uc), m1, h0, h2)
-        elif const_expr(FRONT):
+        if const_expr(FRONT):
             psl = i32(-1)  # slab index (tile + rank) of the piece before: its progress word says "complete" behind the next piece's gate / up
             while u < u1:
                 st = u // i32(U)
                 a = u - st * i32(U)
                 b = fx.min(u1, (st + i32(1)) * i32(U)) - st * i32(U)
-                piece(L, tid, bid, rkt, hcap, st, a, b, w, M, ksm, x, w1, s1, w2, s2, sorted_ids, sorted_e, ws, hs, dbg, direct, topk_ids, rtb, None, None, None, None, None, rcf, tlt, sbv, hbv, None, [flags, pcap, epoch, psl, direct])
+                piece(L, tid, bid, rkt, hcap, st, a, b, w, M, ksm, x, w1, s1, w2, s2, sorted_ids, sorted_e, ws, hs, dbg, direct, topk_ids, rtb, [flags, pcap, epoch, psl, direct])
                 psl = st + w
                 u = st * i32(U) + b
         else:
@@ -3264,18 +2769,13 @@ def compile_zmoe(cfg: ZMoeConfig):
                 st = u // i32(U)
                 a = u - st * i32(U)
                 b = fx.min(u1, (st + i32(1)) * i32(U)) - st * i32(U)
-                piece(L, tid, bid, rkt, hcap, st, a, b, w, M, ksm, x, w1, s1, w2, s2, sorted_ids, sorted_e, ws, hs, dbg, direct, topk_ids, rtb, None, None, None, None, None, rcf, tlt, sbv, hbv)
+                piece(L, tid, bid, rkt, hcap, st, a, b, w, M, ksm, x, w1, s1, w2, s2, sorted_ids, sorted_e, ws, hs, dbg, direct, topk_ids, rtb)
                 u = st * i32(U) + b
 
         # end of the workgroup: publish; the last R launch ids wait for the workers and reduce
         drain()
         kstamp(rkt, bid, tid, ktime.T_WORK_END)
-        if const_expr(BALFB):  # ... and its busy time, a word on the line (pcap + 1 + launch id) of the flag buffer; 0: did not work
-            rflags = rsrc(flags, (pcap + pcap + i32(1)) * i32(FLAG_STRIDE))
-            tb1 = uni(fx.Int32(now() & fx.Int64(0xFFFFFFFF)))
-            bst(live.select(fx.max(tb1 - tb0, i32(1)), i32(0)), rflags, (tid == i32(0)).select((pcap + i32(1) + bid) * i32(FLAG_STRIDE), i32(OOB)), AUXF)
-        else:
-            rflags = rsrc(flags, (g + i32(1)) * i32(FLAG_STRIDE))
+        rflags = rsrc(flags, (g + i32(1)) * i32(FLAG_STRIDE))
         if const_expr(FRONT):  # the workgroup's last piece is complete (drain: every store has returned, all four wavefronts)
             fpub([flags, pcap, epoch, None, None, direct], tid, psl, i32(FULLG))
         publish(tid, w, ge, rflags, epoch)
