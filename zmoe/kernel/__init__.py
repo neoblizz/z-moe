@@ -1,0 +1,22 @@
+"""The Z-MoE kernel: the FlyDSL source of the compute kernel and the plan kernels, and the host op that launches them.
+
+This subpackage is the GPU side of the repository.  zmoe.kernel.zmoe and zmoe.kernel.op need FlyDSL to import (a
+source checkout of github.com/ROCm/FlyDSL at c9220c476479b87b2cfcd5fac37878896a23be17, with its `kernels` package on
+PYTHONPATH: docs/05-using-it.md) and an AMD Instinct MI355X (gfx950, 256 compute units on 8 XCDs) to run.  Importing
+zmoe.kernel itself imports nothing, and the rest of the `zmoe` package works with CPU torch alone.
+
+    zmoe.py     ZMoeConfig, the compute kernel, the plan kernels, the host class ZMoe (one build, one tile height)
+    op.py       ZMoeOp: picks the tile height per call and holds one ZMoe per height
+    cut.py      the cut in integer arithmetic, shared by the plan kernel and its host mirror; no FlyDSL import
+    sorter.py   FlyDSL's sorter with one barrier added
+    dsl.py      raw loads and stores, LDS helpers, the clock
+    ktime.py    timestamps per workgroup, taken inside the kernel (debug builds)
+    ref.py      the fp64 reference of the formula with split gate / up weights
+    checks/     static checks of a build's final ISA; checks/guard.py runs them before the first launch of a build
+
+The kernel is published as it was measured: the code is that of the last measured state. Comments and docstrings were
+rewritten, and one constant of a cost model that only the tests use (cut.model_physical) is written as its value.
+Callers start from zmoe.MoEFFN or zmoe.moe_ffn (docs/05-using-it.md); ZMoeOp is the layer below them. The torch layer
+installs the guard before it makes its first build. ZMoeOp and ZMoe do not: when you use them directly, call
+zmoe.kernel.checks.guard.install() first.
+"""

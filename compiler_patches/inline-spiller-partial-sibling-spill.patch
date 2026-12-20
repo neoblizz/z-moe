@@ -1,0 +1,311 @@
+diff --git a/llvm/lib/CodeGen/InlineSpiller.cpp b/llvm/lib/CodeGen/InlineSpiller.cpp
+index f3682a2..b813d6a 100644
+--- a/llvm/lib/CodeGen/InlineSpiller.cpp
++++ b/llvm/lib/CodeGen/InlineSpiller.cpp
+@@ -226,7 +226,8 @@ private:
+   bool foldMemoryOperand(ArrayRef<std::pair<MachineInstr *, unsigned>>,
+                          MachineInstr *LoadMI = nullptr);
+   void insertReload(Register VReg, SlotIndex, MachineBasicBlock::iterator MI);
+-  void insertSpill(Register VReg, bool isKill, MachineBasicBlock::iterator MI);
++  void insertSpill(Register VReg, bool isKill, MachineBasicBlock::iterator MI,
++                   bool Mergeable = true);
+ 
+   void spillAroundUses(Register Reg);
+   void spillAll();
+@@ -257,6 +258,20 @@ llvm::createInlineSpiller(const InlineSpiller::RequiredAnalyses &Analyses,
+ // This minimizes register pressure and maximizes the store-to-load distance for
+ // spill slots which can be important in tight loops.
+ 
++/// Return the lanes of \p LI that are live at \p Idx. A lane that has no
++/// subrange is not live; an interval without subranges holds every lane.
++static LaneBitmask getLiveLanesAt(const LiveInterval &LI, SlotIndex Idx,
++                                  const MachineRegisterInfo &MRI) {
++  if (!LI.hasSubRanges())
++    return LI.liveAt(Idx) ? MRI.getMaxLaneMaskForVReg(LI.reg())
++                          : LaneBitmask::getNone();
++  LaneBitmask Lanes;
++  for (const LiveInterval::SubRange &SR : LI.subranges())
++    if (SR.liveAt(Idx))
++      Lanes |= SR.LaneMask;
++  return Lanes;
++}
++
+ /// isFullCopyOf - If MI is a COPY to or from Reg, return the other register,
+ /// otherwise return 0.
+ static Register isCopyOf(const MachineInstr &MI, Register Reg,
+@@ -454,6 +469,17 @@ bool InlineSpiller::hoistSpillInsideBB(LiveInterval &SpillLI,
+   if (DefMBB != CopyMI.getParent() || !SrcQ.isKill())
+     return false;
+ 
++  // All siblings share one stack slot, and the store below writes every lane
++  // of SrcReg into it. Live range splitting copies only the lanes that are
++  // live in the register it splits, so SrcReg may hold only a part of the
++  // original value. If the original value is live in a lane that SrcReg does
++  // not hold where the store goes, the slot may be the only carrier of that
++  // lane and the store would overwrite it with an undefined value.
++  if ((getLiveLanesAt(LIS.getInterval(Original), SrcVNI->def, MRI) &
++       ~getLiveLanesAt(SrcLI, SrcVNI->def, MRI))
++          .any())
++    return false;
++
+   MachineBasicBlock *MBB = DefMBB;
+   MachineBasicBlock::iterator MII;
+   if (SrcVNI->isPHIDef())
+@@ -1275,7 +1301,8 @@ static bool isRealSpill(const MachineInstr &Def) {
+ 
+ /// insertSpill - Insert a spill of NewVReg after MI.
+ void InlineSpiller::insertSpill(Register NewVReg, bool isKill,
+-                                 MachineBasicBlock::iterator MI) {
++                                 MachineBasicBlock::iterator MI,
++                                 bool Mergeable) {
+   // Spill are not terminators, so inserting spills after terminators will
+   // violate invariants in MachineVerifier.
+   assert(!MI->isTerminator() && "Inserting a spill after a terminator");
+@@ -1307,7 +1334,10 @@ void InlineSpiller::insertSpill(Register NewVReg, bool isKill,
+   // If there is only 1 store instruction is required for spill, add it
+   // to mergeable list. In X86 AMX, 2 intructions are required to store.
+   // We disable the merge for this case.
+-  if (IsRealSpill && std::distance(Spill, MIS.end()) <= 1)
++  // A store that does not hold the whole original value is not equal to the
++  // other spills of that value: it must neither be hoisted nor make another
++  // spill redundant.
++  if (Mergeable && IsRealSpill && std::distance(Spill, MIS.end()) <= 1)
+     HSpiller.addToMergeableSpills(*Spill, StackSlot, Original);
+ }
+ 
+@@ -1374,8 +1404,30 @@ void InlineSpiller::spillAroundUses(Register Reg) {
+       }
+     }
+ 
++    // All siblings share one stack slot, and a spill stores every lane of the
++    // register. Live range splitting can create a sibling that holds only
++    // some lanes of the original value:
++    //   undef %new.sub0_sub1 = COPY %sib.sub0_sub1
++    // KeepLanes are the lanes in which the original value is live behind this
++    // instruction but which Reg does not hold there. They are carried by
++    // another sibling or by the slot, so the store behind this def must not
++    // write an undefined value over them: reload the slot in front of the def
++    // and let the def update the reloaded value, so that the store writes
++    // those lanes back unchanged.
++    LaneBitmask KeepLanes;
++    if (RI.Writes)
++      KeepLanes = getLiveLanesAt(LIS.getInterval(Original), Idx, MRI) &
++                  ~getLiveLanesAt(OldLI, Idx, MRI);
++    bool PreserveSlot = false;
++    if (KeepLanes.any() && !RI.Reads)
++      for (const auto &OpPair : Ops) {
++        const MachineOperand &MO = OpPair.first->getOperand(OpPair.second);
++        if (MO.isDef() && MO.getSubReg() && MO.isUndef())
++          PreserveSlot = true;
++      }
++
+     // Attempt to fold memory ops.
+-    if (foldMemoryOperand(Ops))
++    if (KeepLanes.none() && foldMemoryOperand(Ops))
+       continue;
+ 
+     // Create a new virtual register for spill/fill.
+@@ -1384,6 +1436,14 @@ void InlineSpiller::spillAroundUses(Register Reg) {
+ 
+     if (RI.Reads)
+       insertReload(NewVReg, Idx, &MI);
++    else if (PreserveSlot) {
++      insertReload(NewVReg, Idx, &MI);
++      // Keep the slot live from the reload to the def.
++      SlotIndex ReloadIdx = LIS.getInstructionIndex(*std::prev(MI.getIterator()))
++                                .getRegSlot(/*EC=*/true);
++      StackInt->addSegment(LiveInterval::Segment(
++          ReloadIdx, Idx.getBaseIndex(), StackInt->getValNumInfo(0)));
++    }
+ 
+     // Rewrite instruction operands.
+     bool hasLiveDef = false;
+@@ -1394,6 +1454,10 @@ void InlineSpiller::spillAroundUses(Register Reg) {
+         if (!OpPair.first->isRegTiedToDefOperand(OpPair.second))
+           MO.setIsKill();
+       } else {
++        // The def now updates the reloaded value instead of starting a new
++        // one.
++        if (PreserveSlot && MO.getSubReg())
++          MO.setIsUndef(false);
+         if (!MO.isDead())
+           hasLiveDef = true;
+       }
+@@ -1403,7 +1467,7 @@ void InlineSpiller::spillAroundUses(Register Reg) {
+     // FIXME: Use a second vreg if instruction has no tied ops.
+     if (RI.Writes)
+       if (hasLiveDef)
+-        insertSpill(NewVReg, true, &MI);
++        insertSpill(NewVReg, true, &MI, /*Mergeable=*/KeepLanes.none());
+   }
+ }
+ 
+@@ -1500,6 +1564,10 @@ void HoistSpillHelper::addToMergeableSpills(MachineInstr &Spill, int StackSlot,
+   if (Inserted) {
+     auto LI = std::make_unique<LiveInterval>(OrigLI.reg(), OrigLI.weight());
+     LI->assign(OrigLI, Allocator);
++    // Keep the subranges too: isSpillCandBB needs the lanes in which the
++    // original value is live.
++    for (const LiveInterval::SubRange &SR : OrigLI.subranges())
++      LI->createSubRangeFrom(Allocator, SR.LaneMask, SR);
+     Place->second = std::move(LI);
+   }
+ 
+@@ -1539,10 +1607,18 @@ bool HoistSpillHelper::isSpillCandBB(LiveInterval &OrigLI, VNInfo &OrigVNI,
+   SmallSetVector<Register, 16> &Siblings = Virt2SiblingsMap[OrigReg];
+   assert(OrigLI.getVNInfoAt(Idx) == &OrigVNI && "Unexpected VNI");
+ 
++  // The lanes of the original value that are live at the prospective slot
++  // index. A sibling created by live range splitting may hold only some of
++  // them (it has no subrange at all for the others), and storing it would
++  // write undefined lanes into the slot that all siblings share.
++  LaneBitmask OrigLanes = getLiveLanesAt(OrigLI, Idx, MRI);
++
+   for (const Register &SibReg : Siblings) {
+     LiveInterval &LI = LIS.getInterval(SibReg);
+     if (!LI.getVNInfoAt(Idx))
+       continue;
++    if ((OrigLanes & ~getLiveLanesAt(LI, Idx, MRI)).any())
++      continue;
+     // All of the sub-ranges should be alive at the prospective slot index.
+     // Otherwise, we might risk storing unrelated / compromised values from some
+     // sub-registers to the spill slot.
+diff --git a/llvm/test/CodeGen/AMDGPU/inline-spiller-partial-sibling-spill.ll b/llvm/test/CodeGen/AMDGPU/inline-spiller-partial-sibling-spill.ll
+new file mode 100644
+index 0000000..377aeee
+--- /dev/null
++++ b/llvm/test/CodeGen/AMDGPU/inline-spiller-partial-sibling-spill.ll
+@@ -0,0 +1,133 @@
++; RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -verify-machineinstrs -stop-after=greedy -o - %s | FileCheck %s
++
++; All siblings of a split register share one stack slot, and a spill stores the
++; whole register. The buffer resource built from %0 is spilled before the loop
++; and reloaded on every iteration. Live range splitting creates a sibling of it
++; that holds only sub3, and that sibling is spilled inside the loop. Its spill
++; must not write undefined values over sub0..sub2 of the resource in the slot:
++; the spill is not hoisted to the copy source (which holds only sub3), and the
++; slot is reloaded in front of the partial copy so that the store writes the
++; other lanes back unchanged.
++;
++; The function is the reproducer of llvm/llvm-project#225054 as reduced for
++; llvm/llvm-project#238213.
++
++; CHECK-LABEL: name: partial_split_def_spill
++; CHECK: SI_SPILL_S128_SAVE %{{[0-9]+}}, %stack.0
++; CHECK: bb.1
++; CHECK: [[RSRC:%[0-9]+]]:sgpr_128 = SI_SPILL_S128_RESTORE %stack.0
++; CHECK-NEXT: BUFFER_LOAD_DWORDX4_OFFEN %{{[0-9]+}}, [[RSRC]],
++; CHECK-NEXT: undef [[SPLIT:%[0-9]+]].sub3:sgpr_128 = lr-split COPY [[RSRC]].sub3
++; CHECK-NOT: SI_SPILL_S128_SAVE
++; CHECK: [[RMW:%[0-9]+]]:sgpr_128 = SI_SPILL_S128_RESTORE %stack.0
++; CHECK-NEXT: [[RMW]].sub3:sgpr_128 = lr-split COPY [[SPLIT]].sub3
++; CHECK-NEXT: SI_SPILL_S128_SAVE [[RMW]], %stack.0
++
++define amdgpu_kernel void @partial_split_def_spill(ptr addrspace(1) inreg %0, ptr addrspace(1) %1, i32 %2, <4 x float> %3) #0 {
++.lr.ph:
++  %4 = tail call i32 @llvm.amdgcn.workitem.id.x()
++  %5 = insertelement <4 x i32> zeroinitializer, i32 %4, i64 0
++  br label %6
++
++6:                                                ; preds = %6, %.lr.ph
++  %7 = phi i32 [ 1, %.lr.ph ], [ 0, %6 ]
++  %8 = tail call ptr addrspace(8) @llvm.amdgcn.make.buffer.rsrc.p8.p1.i32(ptr addrspace(1) %0, i16 0, i32 2147483646, i32 1)
++  %9 = load <1 x i32>, ptr addrspace(1) null, align 4
++  %10 = extractelement <1 x i32> %9, i64 0
++  %11 = tail call <4 x i32> @llvm.amdgcn.raw.ptr.buffer.load.v4i32(ptr addrspace(8) %8, i32 %10, i32 0, i32 0)
++  %12 = sdiv i32 %7, %2
++  %13 = insertelement <4 x i32> zeroinitializer, i32 %12, i64 0
++  %14 = shufflevector <4 x i32> %13, <4 x i32> zeroinitializer, <4 x i32> zeroinitializer
++  %15 = shufflevector <4 x i32> %5, <4 x i32> zeroinitializer, <4 x i32> zeroinitializer
++  %16 = or <4 x i32> %15, <i32 40, i32 41, i32 42, i32 43>
++  %17 = or <4 x i32> %14, %16
++  %18 = or <4 x i32> %5, <i32 48, i32 49, i32 50, i32 51>
++  %19 = or <4 x i32> %14, %18
++  %20 = or <4 x i32> %15, <i32 56, i32 57, i32 58, i32 59>
++  %21 = or <4 x i32> %14, %20
++  %22 = tail call ptr addrspace(8) @llvm.amdgcn.make.buffer.rsrc.p8.p1.i32(ptr addrspace(1) %1, i16 0, i32 1, i32 0)
++  tail call void @llvm.amdgcn.raw.ptr.buffer.load.async.lds(ptr addrspace(8) %22, ptr addrspace(3) null, i32 1, i32 0, i32 0, i32 0, i32 0)
++  %23 = or <4 x i32> %15, <i32 24, i32 25, i32 26, i32 27>
++  %24 = or <4 x i32> %14, %23
++  %25 = sub <4 x i32> zeroinitializer, %24
++  %26 = icmp ult <4 x i32> %25, splat (i32 101)
++  %27 = or <4 x i32> %15, <i32 32, i32 33, i32 34, i32 35>
++  %28 = or <4 x i32> %14, %27
++  %29 = sub <4 x i32> zeroinitializer, %28
++  %30 = icmp ult <4 x i32> %29, splat (i32 101)
++  %31 = sub <4 x i32> zeroinitializer, %17
++  %32 = icmp ult <4 x i32> %31, splat (i32 101)
++  %33 = sub <4 x i32> zeroinitializer, %19
++  %34 = icmp ult <4 x i32> %33, splat (i32 101)
++  %35 = sub <4 x i32> zeroinitializer, %21
++  %36 = icmp ult <4 x i32> %35, splat (i32 101)
++  %37 = icmp slt <4 x i32> %24, zeroinitializer
++  %38 = icmp slt <4 x i32> %28, zeroinitializer
++  %39 = icmp slt <4 x i32> %17, zeroinitializer
++  %40 = icmp slt <4 x i32> %19, zeroinitializer
++  %41 = icmp slt <4 x i32> %21, zeroinitializer
++  %42 = and <4 x i1> %37, %26
++  %43 = and <4 x i1> %38, %30
++  %44 = and <4 x i1> %40, %34
++  %45 = and <4 x i1> %41, %36
++  %46 = select <4 x i1> %42, <4 x float> %3, <4 x float> zeroinitializer
++  %47 = bitcast <4 x i32> %11 to <8 x bfloat>
++  %48 = tail call <16 x float> @llvm.amdgcn.mfma.f32.32x32x16.bf16(<8 x bfloat> zeroinitializer, <8 x bfloat> zeroinitializer, <16 x float> zeroinitializer, i32 0, i32 0, i32 0)
++  %49 = tail call <16 x float> @llvm.amdgcn.mfma.f32.32x32x16.bf16(<8 x bfloat> zeroinitializer, <8 x bfloat> %47, <16 x float> %48, i32 0, i32 0, i32 0)
++  %50 = shufflevector <16 x float> %49, <16 x float> zeroinitializer, <4 x i32> <i32 0, i32 1, i32 2, i32 3>
++  %51 = bitcast <4 x i32> %13 to <4 x float>
++  %52 = fadd <4 x float> %50, %51
++  %53 = select <4 x i1> %43, <4 x float> %52, <4 x float> zeroinitializer
++  %54 = and <4 x i1> %39, %32
++  %55 = shufflevector <16 x float> %48, <16 x float> zeroinitializer, <4 x i32> <i32 12, i32 13, i32 14, i32 15>
++  %56 = select <4 x i1> <i1 false, i1 true, i1 false, i1 false>, <4 x float> %3, <4 x float> zeroinitializer
++  %57 = fadd <4 x float> %55, %56
++  %58 = fmul <4 x float> %46, %53
++  %59 = select <4 x i1> %54, <4 x float> zeroinitializer, <4 x float> splat (float -inf)
++  %60 = fmul <4 x float> %58, %59
++  %61 = select <4 x i1> %44, <4 x float> splat (float +qnan), <4 x float> zeroinitializer
++  %62 = fmul <4 x float> %60, %61
++  %63 = select <4 x i1> %45, <4 x float> %57, <4 x float> zeroinitializer
++  %64 = fmul <4 x float> %62, %63
++  %65 = tail call float @llvm.vector.reduce.fmaximum.v4f32(<4 x float> %64)
++  tail call void @llvm.amdgcn.raw.ptr.buffer.store.f32(float %65, ptr addrspace(8) null, i32 0, i32 0, i32 0)
++  %66 = tail call ptr addrspace(8) @llvm.amdgcn.make.buffer.rsrc.p8.p1.i32(ptr addrspace(1) null, i16 0, i32 0, i32 1)
++  tail call void @llvm.amdgcn.raw.ptr.buffer.store.v4i32(<4 x i32> zeroinitializer, ptr addrspace(8) %66, i32 0, i32 0, i32 0)
++  br label %6
++}
++
++; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
++declare noundef range(i32 0, 1024) i32 @llvm.amdgcn.workitem.id.x() #1
++
++; Function Attrs: nocallback nofree nosync nounwind willreturn memory(argmem: read)
++declare <4 x i32> @llvm.amdgcn.raw.ptr.buffer.load.v4i32(ptr addrspace(8) readonly captures(none), i32, i32, i32 immarg) #2
++
++; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: readwrite)
++declare void @llvm.amdgcn.raw.ptr.buffer.load.async.lds(ptr addrspace(8) readonly captures(none), ptr addrspace(3) writeonly captures(none), i32 immarg, i32, i32, i32 immarg, i32 immarg) #3
++
++; Function Attrs: convergent nocallback nocreateundeforpoison nofree nosync nounwind willreturn memory(none)
++declare <16 x float> @llvm.amdgcn.mfma.f32.32x32x16.bf16(<8 x bfloat>, <8 x bfloat>, <16 x float>, i32 immarg, i32 immarg, i32 immarg) #4
++
++; Function Attrs: nocallback nofree nosync nounwind willreturn memory(argmem: write)
++declare void @llvm.amdgcn.raw.ptr.buffer.store.f32(float, ptr addrspace(8) writeonly captures(none), i32, i32, i32 immarg) #5
++
++; Function Attrs: nocallback nofree nosync nounwind willreturn memory(argmem: write)
++declare void @llvm.amdgcn.raw.ptr.buffer.store.v4i32(<4 x i32>, ptr addrspace(8) writeonly captures(none), i32, i32, i32 immarg) #5
++
++; Function Attrs: nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)
++declare ptr addrspace(8) @llvm.amdgcn.make.buffer.rsrc.p8.p1.i32(ptr addrspace(1) readnone, i16, i32, i32) #6
++
++; Function Attrs: nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)
++declare float @llvm.vector.reduce.fmaximum.v4f32(<4 x float>) #6
++
++; uselistorder directives
++uselistorder ptr @llvm.amdgcn.mfma.f32.32x32x16.bf16, { 1, 0 }
++uselistorder ptr @llvm.amdgcn.make.buffer.rsrc.p8.p1.i32, { 2, 1, 0 }
++
++attributes #0 = { "amdgpu-agpr-alloc"="0" "amdgpu-no-queue-ptr" }
++attributes #1 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }
++attributes #2 = { nocallback nofree nosync nounwind willreturn memory(argmem: read) }
++attributes #3 = { nocallback nofree nounwind willreturn memory(argmem: readwrite) }
++attributes #4 = { convergent nocallback nocreateundeforpoison nofree nosync nounwind willreturn memory(none) }
++attributes #5 = { nocallback nofree nosync nounwind willreturn memory(argmem: write) }
++attributes #6 = { nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none) }
