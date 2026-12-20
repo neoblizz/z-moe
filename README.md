@@ -220,7 +220,7 @@ Thank you for citing our work.
   title   = {{Z-MoE}: Zero-Bubble Mixture-of-Experts},
   year    = {2026},
   month   = dec,
-  version = {0.1.0},
+  version = {1.0.0},
   url     = {https://github.com/neoblizz/z-moe}
 }
 ```

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zmoe"
-version = "0.1.0"
+version = "1.0.0"
 description = "Z-MoE: a work-centric Mixture-of-Experts feed-forward kernel for AMD Instinct MI355X, with a torch module and a CPU reference"
 readme = "README.md"
 requires-python = ">=3.10"

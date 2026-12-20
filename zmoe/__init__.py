@@ -15,7 +15,7 @@ from zmoe.mxfp4 import pack_mxfp4, unpack_mxfp4
 from zmoe.nn import MoEFFN
 from zmoe.reference import moe_ffn_reference, tolerance
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "MoEFFN",
