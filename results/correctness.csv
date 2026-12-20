@@ -1,0 +1,20 @@
+check,kernel_state,variant,system,total,passed,passed_with_ties,skipped,failed,value,what
+correctness matrix,zmoe-r14b,default,A,350,238,112,,0,,"rows of shape, routing and grid; grids 1, 2, 7, 64, 255, 256, 257; a tie is an element outside the tolerance that is a rounding tie of h at bf16; every row repeats bit for bit"
+correctness matrix,zmoe-r14b,default,B,350,238,112,,0,,"rows of shape, routing and grid; grids 1, 2, 7, 64, 255, 256, 257; a tie is an element outside the tolerance that is a rounding tie of h at bf16; every row repeats bit for bit"
+correctness matrix,zmoe-r14b,fast,A,350,238,112,,0,,"rows of shape, routing and grid; grids 1, 2, 7, 64, 255, 256, 257; a tie is an element outside the tolerance that is a rounding tie of h at bf16; every row repeats bit for bit"
+correctness matrix,zmoe-r14b,fast,B,350,238,112,,0,,"rows of shape, routing and grid; grids 1, 2, 7, 64, 255, 256, 257; a tie is an element outside the tolerance that is a rounding tie of h at bf16; every row repeats bit for bit"
+"rows at the rule's own grid, at integration",zmoe-r14,,A,1323,1323,,,0,,"the grid the planner picks, which the matrix does not exercise"
+"rows at the rule's own grid, at integration",zmoe-r14,,B,1323,1323,,,0,,"the grid the planner picks, which the matrix does not exercise"
+"rows at the rule's own grid, second run with other seeds",zmoe-r14,,A,2124,2124,,,0,,
+"rows at the rule's own grid, second run with other seeds",zmoe-r14,,B,2485,2485,,,0,,
+test suite,zmoe-r14b,,B,5695,5584,,111,0,,
+test suite,zmoe-r14,,A,5654,5543,,111,0,,
+test suite,zmoe-r14,,B,5654,5543,,111,0,,
+test suite under the miscompile guard,zmoe-r13c,,,5534,5434,,100,0,,no build flagged
+"output bits, 94 reference calls",zmoe-r14b,default,A and B,94,94,,,0,405685edc9372bf9,first 16 hex digits of the SHA-256; unchanged since zmoe-final
+"output bits, 94 reference calls",zmoe-r14b,fast,A and B,94,94,,,0,84c25d0805248bac,"first 16 hex digits of the SHA-256; deterministic, and other last bits than the default"
+"two processes on one GPU, MXFP4 launches next to the baseline",,,,350000,350000,,,0,,no wrong output seen after the fixes of day 4
+"two processes on one GPU, bf16 launches next to the baseline",,,,218000,218000,,,0,,no wrong output seen after the fixes of day 4
+"relative rms error against the reference, Z-MoE",,default,first,,,,,,1.65e-3 to 1.67e-3,day 2; 0 to 38 elements outside the tolerance
+"relative rms error against the reference, baseline",,baseline,first,,,,,,3.8e-3 to 4.1e-3,day 2; 4.1 to 6.2 % of the elements outside the tolerance
+"relative rms error against the reference, baseline with its reduce epilogue",,baseline,first,,,,,,2.35e-3,"day 2; 1.4 to 2.6 % of the elements outside the tolerance, for 0 to 3 % more time"

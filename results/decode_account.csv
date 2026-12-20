@@ -1,0 +1,31 @@
+point,term,us,us_on_stamped_scale,kind,what
+m16dec,gap,15.60,,measured,held time of the default minus the baseline's
+m16dec,tail,13.00,14.45,computed,workgroups end one by one and the device is not full
+m16dec,start,8.62,,computed,launch ramp and plan
+m16dec,extra_bytes,4.23,,computed,partial outputs and x moved in addition to the baseline's bytes
+m16dec,gate_up_while_full,-11.59,-6.76,computed,"gate and up sweeps while the device is full, against the baseline's first kernel"
+m16dec,down_while_full,2.38,4.63,computed,"down sweeps while the device is full, against the baseline's second kernel"
+m16dec,flag_wait_and_sums,2.61,,computed,flag wait and sums after the last end of work
+m16dec,remainder,-3.66,,computed,"launch and synchronize, net of the baseline's time outside its two kernels"
+m16dec,held_default_us,308.8,,measured,"held time per call of the default, by mean"
+m16dec,held_baseline_us,293.2,,measured,"held time per call of the baseline, by mean"
+m64dec,gap,52.30,,measured,held time of the default minus the baseline's
+m64dec,tail,38.50,43.74,computed,workgroups end one by one and the device is not full
+m64dec,start,4.04,,computed,launch ramp and plan
+m64dec,extra_bytes,12.99,,computed,partial outputs and x moved in addition to the baseline's bytes
+m64dec,gate_up_while_full,9.36,28.49,computed,"gate and up sweeps while the device is full, against the baseline's first kernel"
+m64dec,down_while_full,-0.66,6.71,computed,"down sweeps while the device is full, against the baseline's second kernel"
+m64dec,flag_wait_and_sums,1.91,,computed,flag wait and sums after the last end of work
+m64dec,remainder,-13.83,,computed,"launch and synchronize, net of the baseline's time outside its two kernels"
+m64dec,held_default_us,588.1,,measured,"held time per call of the default, by mean"
+m64dec,held_baseline_us,535.8,,measured,"held time per call of the baseline, by mean"
+m256dec,gap,-24.20,,measured,held time of the default minus the baseline's
+m256dec,tail,26.82,31.96,computed,workgroups end one by one and the device is not full
+m256dec,start,5.19,,computed,launch ramp and plan
+m256dec,extra_bytes,26.28,,computed,partial outputs and x moved in addition to the baseline's bytes
+m256dec,gate_up_while_full,-92.58,-56.12,computed,"gate and up sweeps while the device is full, against the baseline's first kernel"
+m256dec,down_while_full,-0.25,18.83,computed,"down sweeps while the device is full, against the baseline's second kernel"
+m256dec,flag_wait_and_sums,1.68,,computed,flag wait and sums after the last end of work
+m256dec,remainder,8.66,,computed,"launch and synchronize, net of the baseline's time outside its two kernels"
+m256dec,held_default_us,755.9,,measured,"held time per call of the default, by mean"
+m256dec,held_baseline_us,780.1,,measured,"held time per call of the baseline, by mean"

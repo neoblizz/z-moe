@@ -1,0 +1,17 @@
+day,kernel_state,what_the_state_is,variant,system,wins,ties,losses,points_counted,baseline,method,compares_with_other_rows
+2,,"early kernel, before the first complete state",default,first,12,6,2,20,default configuration,"one seed, one process; a tie is within 2 %",no
+2,,"early kernel, before the first complete state",default,first,6,3,13,22,tuned caller arguments,"rotated inputs, paired ratios per draw",no
+3,,"early kernel, before the first complete state",default,first,3,2,17,22,best configuration,"rotated inputs, paired ratios per draw",no
+4,zmoe-final,first complete kernel,default,first,3,4,15,22,best configuration,"rotated inputs, paired ratios per draw",no
+5,zmoe-r11,matrix instructions scheduled in each other's shadow; partial outputs as row records; reduction by column frontier; one plan launch,default,A,13,1,11,25,best configuration,"held, by median",no
+6,zmoe-r11,matrix instructions scheduled in each other's shadow; partial outputs as row records; reduction by column frontier; one plan launch,default,A,11,5,9,25,best configuration,"held, by mean",no
+6,zmoe-r11,matrix instructions scheduled in each other's shadow; partial outputs as row records; reduction by column frontier; one plan launch,default,B,11,3,11,25,best configuration,"held, by mean",no
+6,zmoe-r13,a deeper load ring in one-unit passes: 1-token decode 0.95 of the state before,default,,,,,,,,
+6,zmoe-r13b,leaner one-unit loop and a one-chain down phase: 1-token decode 0.87 synchronized and 0.83 queued of zmoe-r13,default,A,14,3,8,25,best configuration,"held, by mean",no
+6,zmoe-r13b,leaner one-unit loop and a one-chain down phase: 1-token decode 0.87 synchronized and 0.83 queued of zmoe-r13,default,B,13,5,7,25,best configuration,"held, by mean",no
+6,zmoe-r13c,"down phase of aligned 2- and 4-unit pieces as one chain: 2- and 3-token decode 0.95 to 0.97, 4-token 0.98 of zmoe-r13b",default,,,,,,,,
+8,zmoe-r14,the tiles of a hot expert laid evenly (default); the fast variant behind one flag,default,A,15,1,7,23,best configuration,"held, by mean, five holds not counted",no
+8,zmoe-r14,the tiles of a hot expert laid evenly (default); the fast variant behind one flag,default,B,14,2,6,22,best configuration,"held, by mean, five holds not counted",no
+8,zmoe-r14,the tiles of a hot expert laid evenly (default); the fast variant behind one flag,fast,A,17,1,7,25,best configuration,"held, by mean, five holds not counted",no
+8,zmoe-r14,the tiles of a hot expert laid evenly (default); the fast variant behind one flag,fast,B,17,1,6,24,best configuration,"held, by mean, five holds not counted",no
+8,zmoe-r14b,default unchanged; the fast variant takes its channel exponents from the weights,default,,,,,,,,

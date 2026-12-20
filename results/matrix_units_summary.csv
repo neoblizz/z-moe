@@ -1,0 +1,4 @@
+kernel,traced_compute_units,wavefronts,matrix_instructions,matrix_instructions_per_matrix_unit,wavefronts_resident_per_simd,busy_pct_mean,busy_pct_min,busy_pct_max,busy_pct_of_wavefront_lifetime,unit_span_us_median,unit_span_us_min,unit_span_us_max,traced_units_span_us,kernel_span_us_all_units,issues_closer_than_16_ticks,issues_exactly_16_ticks_apart_pct,bins,bin_us
+zmoe,32,128,22020096,172032,1.00,74.98,73.56,76.28,74.98,2138.6,2077.5,2173.5,2177.2,2191,0,91.15,262,8.3333
+baseline_first_kernel,32,5032,14680064,114688,1.96,56.15,55.18,57.13,28.69,1814.4,1775.7,1840.9,1846.0,1846,0,45.05,222,8.3333
+baseline_second_kernel,32,17860,7340032,57344,3.91,54.28,53.33,55.36,13.88,942.3,930.3,951.4,952.4,953,0,62.44,115,8.3333
