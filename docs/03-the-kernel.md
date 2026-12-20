@@ -2,7 +2,7 @@
 
 # 3. The Kernel
 
-This chapter describes what a workgroup executes between its launch and its exit, and how the partial outputs of the workgroups are summed into y at the end without atomic operations. In the call that we trace, the matrix unit of a workgroup is busy for 95 % of a gate and up sweep. The code is in [zmoe/kernel/zmoe.py](../zmoe/kernel/zmoe.py), and [zmoe/sketch.py](../zmoe/sketch.py) runs the same schedule in plain torch.
+This chapter describes what a workgroup executes between its launch and its exit, and how the partial outputs of the workgroups are summed into y at the end without atomic operations. In the call that we trace, the matrix unit of a workgroup is busy for 95 % of a gate and up sweep. The compute kernel is in [zmoe/kernel/compute.py](../zmoe/kernel/compute.py), with the switches of a build in [zmoe/kernel/config.py](../zmoe/kernel/config.py), and [zmoe/sketch.py](../zmoe/sketch.py) runs the same schedule in plain torch.
 
 The call that we trace in this chapter has 4,096 tokens with balanced routing, in which every expert receives exactly 128 rows. Systems A and B, the first system, held timing, a traced launch and a stamped build are defined in [1. The Problem](01-the-problem.md#terms-and-conventions).
 

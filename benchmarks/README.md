@@ -2,11 +2,16 @@
 
 This directory contains the scripts behind every claim about speed or correctness in this repository. Each one is
 a plain Python or shell script, and its docstring says what the script measures, what it needs and how long it takes.
-This page lists the scripts and then shows four checks that we ran from this tree on system B, each with its command
-and the output that it printed. We ran the output-bits check and the correctness matrix on day 9, and the build
-check and the held timing on day 10 with the scripts as they are here. These runs show that the published tree is
-the kernel we measured and that the scripts work. The numbers of record are older, from days 2 to 8,
-and they are in [results/](../results).
+This page lists the scripts and then shows four checks that we ran from the published tree on system B, each with
+its command and the output that it printed. We ran the output-bits check and the correctness matrix on day 9, and
+the build check and the held timing on day 10 with the scripts as they are here. These runs compare the published
+kernel with the kernel we measured and show that the scripts work. The numbers of record are older, from days 2
+to 8, and they are in [results/](../results).
+
+After these runs we cut the kernel source down and split it into modules, and section 1 describes how we checked
+that its builds compile to the same instructions as before. On day 10 we also ran checks 1 to 3 again on system B,
+from the tree as it is now. They printed the same md5 values, the same two hashes of the output bits and the same
+counts of the correctness matrix.
 
 | Script | Description | Requirements | Time | Run from this tree |
 |---|---|---|---|---|
@@ -35,12 +40,17 @@ Checks 1 and 4 ran on day 10, and checks 2 and 3 on day 9.
 ## 1. Instruction Listings
 
 `check_build.py` compiles every kernel of a build without launching it and prints the md5 of each final ISA listing.
-On day 9 we ran it from this tree and from the tree that we used to measure the numbers of record, on the same
-machine and with the same compiler. We then compared the listings of the compute kernel, the two plan kernels and
-the two sorter kernels of every build, for the seven default builds and for the same seven with `fast=True`. All 70
-listings are equal, so the machine code is the same. The kernel files of the two trees differ in comments and
-docstrings, and in one constant of a cost model that only the tests use, which is written as its value. The
-output below is from day 10, from this tree as it is now, and it has the same 70 md5 values.
+On day 9 we ran it from the published tree as it was then and from the tree that we used to measure the numbers
+of record, on the same machine and with the same compiler. We then compared the listings of the compute kernel,
+the two plan kernels and the two sorter kernels of every build, for the seven default builds and for
+the same seven with `fast=True`. All 70 listings are equal, so the machine code is the same. The kernel files of
+the two trees differed in comments and docstrings, and in one constant of a cost model that only the tests use,
+which is written as its value.
+
+On day 10 we cut the kernel source down. We removed the switches of experiments that no build uses, together with
+the code behind them, and split the file `zmoe/kernel/zmoe.py` into four modules. To check that this changed no
+instruction, we compiled 179 builds from the source before and after the change, and all 820 listings are equal.
+The output below is from day 10, and the tree as it is now prints the same lines, with the same 70 md5 values.
 
 ```sh
 python benchmarks/check_build.py
@@ -184,7 +194,7 @@ of record, for the baseline as well as for Z-MoE.
 The table of record leaves five holds out (see [6. Experiments](../docs/06-experiments.md)), whereas `held.py`
 reports every hold that it times.
 
-On day 10 we also ran the command at `m64dec` alone on system A, in the last check of this tree. There the default
+On day 10 we also ran the command at `m64dec` alone on system A, in the last check on that system. There the default
 took 1.130 of the baseline's time and the fast variant 1.077. The ratios of record are 1.102 and 1.052. The class
 is the same in both runs, and both ratios are 0.025 to 0.028 further from the baseline than the ratios of record.
 

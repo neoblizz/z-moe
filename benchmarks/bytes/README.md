@@ -81,3 +81,7 @@ points from the runs that it is given, whereas the script of record had a fixed 
 `table.py` printed the numbers above on day 9 and has changed since then. On day 10 we ran the script as it is
 here without a GPU, on a made-up input in the format of `parse.py` and `need.py`. It prints its four tables, and
 the second one has a row per point when `--held` gives the times.
+
+One line of `drv.py` also changed on day 10, when we cut the kernel source down. It records the same two values
+of a build as before, which it now reads from two properties of the configuration, and we have not run
+the driver again since then.

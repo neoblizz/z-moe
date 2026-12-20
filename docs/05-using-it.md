@@ -36,7 +36,7 @@ export PYTHONPATH=/path/to/FlyDSL:$PYTHONPATH   # on the MI355X only
 python -m pytest tests -q
 ```
 
-On system B the last of these commands reported 177 passed and 2 skipped. The example below uses the layer in three lines, which are the import, the call of `from_weights` and the call of the layer.
+On system B the last of these commands reported 177 passed and 2 skipped on day 9. The tree has one more test since then, and on day 10 the command reported 178 passed and 2 skipped there. The example below uses the layer in three lines, which are the import, the call of `from_weights` and the call of the layer.
 
 ```python
 import torch

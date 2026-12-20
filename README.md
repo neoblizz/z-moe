@@ -27,10 +27,15 @@ case for an equal cut. Z-MoE is slower than the baseline at 16 and 64 tokens of 
 1.10 of the baseline's time. It is also slower at five points with uniform or balanced routing between 16 and
 1,024 tokens, where it takes 1.01 to 1.07. One of these five points is not counted on system B.
 
-This repository contains the kernel as we measured it and the record of the eight days of work that produced it.
-The [Repository Layout](#repository-layout) section lists its parts. We call a clock tick in which a matrix unit has
-nothing to do a bubble, which is where the name Zero-Bubble Mixture-of-Experts comes from. Zero bubbles is the goal,
-and the kernel has not reached it. We report how far it is from that goal in [6. Experiments](docs/06-experiments.md).
+This repository contains the kernel and the record of the eight days of work that produced it, and the
+[Repository Layout](#repository-layout) section lists its parts. We cut the kernel source down and split it
+into modules after the measurements. Every build of the kernel still compiles to the same instructions as the
+kernel that we measured, which `benchmarks/check_build.py` shows with the md5 of the instruction listings, and
+the kernel returns the same output bits.
+
+We call a clock tick in which a matrix unit has nothing to do a bubble, which is where the
+name Zero-Bubble Mixture-of-Experts comes from. Zero bubbles is the goal, and the kernel has not reached it.
+We report how far it is from that goal in [6. Experiments](docs/06-experiments.md).
 
 <p align="center">
   <img src="docs/fig/schedule.gif" width="720" alt="Animation of two schedules of the same six tiles of unequal cost on four workgroups, drawn with one lane per workgroup. When each workgroup takes the next whole tile, one lane ends at 75 cost blocks while two lanes end at 32 and 35 and are idle after that. When the tiles are laid on one line and the line is cut into four equal shares, all four lanes end between 52 and 54.">
@@ -188,7 +193,7 @@ bound that made it look right and the measurement that stopped it. We list five 
 | [`zmoe/reference.py`](zmoe/reference.py), [`mxfp4.py`](zmoe/mxfp4.py) | the fp64 reference with its tolerance; the MXFP4 codec in plain torch | [6](docs/06-experiments.md) |
 | [`zmoe/plan.py`](zmoe/plan.py) | the planner on the host: tiles, units, the cut, pieces, reducers | [2](docs/02-the-idea.md) |
 | [`zmoe/sketch.py`](zmoe/sketch.py) | the algorithm in plain torch | [3](docs/03-the-kernel.md) |
-| [`zmoe/kernel/`](zmoe/kernel/) | the FlyDSL kernel as it was measured, and the checks that read every build before its first launch | [3](docs/03-the-kernel.md) |
+| [`zmoe/kernel/`](zmoe/kernel/) | the FlyDSL kernel, and the checks that read every build before its first launch | [3](docs/03-the-kernel.md) |
 | [`examples/`](examples/) | four examples that print what they check | |
 | [`benchmarks/`](benchmarks/) | the checks and experiments as plain scripts | [9](docs/09-reproduce.md) |
 | [`results/`](results/) | the data behind every table and figure | [6](docs/06-experiments.md) |
@@ -199,9 +204,10 @@ bound that made it look right and the measurement that stopped it. We list five 
 ## Reproducing the Results
 
 `python -m pytest tests -m "not gpu"` runs on a laptop, and every figure can be redrawn from `results/`
-with its script in `docs/anim/`. On an MI355X, `benchmarks/check_build.py` and `benchmarks/output_bits.py` show
-that the published kernel compiles to the same instructions and returns the same output bits
-as the kernel that we measured. In [9. Reproducing the Results](docs/09-reproduce.md) we give the command for
+with its script in `docs/anim/`. On an MI355X, `benchmarks/check_build.py` prints the md5 of every instruction
+listing and `benchmarks/output_bits.py` checks the hash of the output bits, and
+[benchmarks/README.md](benchmarks/README.md) has the values of the kernel that we measured.
+In [9. Reproducing the Results](docs/09-reproduce.md) we give the command for
 every table and figure, what it needs, and what we did not run again.
 
 ## How to Cite Z-MoE

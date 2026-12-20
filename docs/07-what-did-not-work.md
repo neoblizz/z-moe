@@ -2,7 +2,7 @@
 
 # 7. What Did Not Work
 
-This chapter describes the ideas that we dropped. Four of them were attempts to put idle workgroups to use. An idle workgroup, however, does not translate one for one into lost capacity, because the workgroups share one memory stream. We group the other ideas by the reason they failed, and for each one we give the bound that made it look right and the measurement that stopped it. Several of the ideas that we built are still fields of `ZMoeConfig` in [zmoe/kernel/zmoe.py](../zmoe/kernel/zmoe.py), where they are off by default.
+This chapter describes the ideas that we dropped. Four of them were attempts to put idle workgroups to use. An idle workgroup, however, does not translate one for one into lost capacity, because the workgroups share one memory stream. We group the other ideas by the reason they failed, and for each one we give the bound that made it look right and the measurement that stopped it. The published kernel does not contain the code of most of these ideas. Some of it never entered the kernel, and the rest we removed from the source after the measurements, with its switches. Where an idea can still be selected in this tree, its section names the argument or the field, and the fields are those of `ZMoeConfig` in [zmoe/kernel/config.py](../zmoe/kernel/config.py).
 
 The results hold for this kernel on the AMD Instinct MI355X, at the layer shape of DeepSeek-V3 with 4-bit weights. A ratio in this chapter is the time of the call with the idea divided by the time of the call without it, so a ratio below 1 means that the call with the idea is faster. Both calls are measured with held timing, which is described in [6. Experiments](06-experiments.md). A number is measured unless we say that it is computed. A computed number comes from a replay of stored timestamps or from a model, which makes it a bound. Systems A and B and the first system are defined in [1. The Problem](01-the-problem.md#terms-and-conventions). On the first system the two variants of a comparison were called in one process on one GPU.
 
@@ -40,7 +40,7 @@ One example is the call of 4,096 tokens with balanced routing, in which every ex
   <sub><b>Figure 7.1.</b> Time of a call relative to its time at the kernel's own grid, against the number of workgroups launched, at eight workload points (held timing, system B). Every grid above the kernel's own 256 is slower at every point, and at the baseline's grids the call takes 1.61 to 5.14 times the baseline's time. Drawn by <a href="anim/grid_sweep.py"><code>docs/anim/grid_sweep.py</code></a>.</sub>
 </p>
 
-A unit cuts the reduction dimension of the down projection, so every additional [piece](glossary.md#kernel-objects) of a tile is one more full-width fp32 [slab](glossary.md#kernel-objects) that has to be stored and summed. We computed that at 4,096 balanced tokens the slabs grow from 0.88 to 28.0 GiB per call. The workgroups of the baseline cut the outputs and add atomically, so its fine grid moves no extra data. To match it, Z-MoE would need atomics or units that cut the outputs, which would be another algorithm. In the code the grid is the `grid` argument of a call, and it is `g` in the kernel's own op `ZMoeOp`.
+A unit cuts the reduction dimension of the down projection, so every additional [piece](glossary.md#kernel-objects) of a tile is one more full-width fp32 [slab](glossary.md#kernel-objects) that has to be stored and summed. We computed that at 4,096 balanced tokens the slabs grow from 0.88 to 28.0 GiB per call. The workgroups of the baseline cut the outputs and add atomically, so its fine grid moves no extra data. To match it, Z-MoE would need atomics or units that cut the outputs, which would be another algorithm. In the code the grid is the `grid` argument of a call, and it is `g` in the kernel's own op `ZMoeOp` ([zmoe/kernel/op.py](../zmoe/kernel/op.py)).
 
 ## Cost Models for the Cut
 
@@ -48,7 +48,7 @@ The cut in the current kernel weights the tiles by their cost and snaps to tile 
 
 ### Per-XCD Weights
 
-At 4,096 balanced tokens the busy time had a spread of 6.5 to 11.7 % across the workgroups on three GPUs of the first system. We tried a cut that weights the share of every workgroup by a factor for its XCD, which is taken from the busy times of the previous launch. The weighted cut brought the spread down to 4.1 to 5.6 %, but never to the 3 % that we wanted. The call itself became slower, at a ratio of 1.012 to 1.039. Every cut that the weights bend is a [seam](glossary.md#schedule). In the code the fields of this cut are `bal_on`, `bal_fb` and `bal_col`.
+At 4,096 balanced tokens the busy time had a spread of 6.5 to 11.7 % across the workgroups on three GPUs of the first system. We tried a cut that weights the share of every workgroup by a factor for its XCD, which is taken from the busy times of the previous launch. The weighted cut brought the spread down to 4.1 to 5.6 %, but never to the 3 % that we wanted. The call itself became slower, at a ratio of 1.012 to 1.039. Every cut that the weights bend is a [seam](glossary.md#schedule). The code of this cut is not in the published kernel.
 
 ### Two-Resource Cost Line and Exact Cut
 
@@ -68,13 +68,13 @@ If each bf16 activation is split into two fp8 terms, the native instruction can 
 
 ### Half-Precision Partial Outputs
 
-A slab in f16 has half the bytes of a slab in fp32. In one run on system B the build with f16 slabs took 0.934 of the default's time at 4,096 balanced tokens, ahead of the [q15](glossary.md#kernel-objects) format at 0.950. However, the f16 build fails 100 of the 350 rows of the correctness matrix. Its elements outside the tolerance are not rounding ties, because each partial output is rounded to 11 significant bits and an output element sums at least 8 of them. The field for this format is `slab_f16`.
+A slab in f16 has half the bytes of a slab in fp32. In one run on system B the build with f16 slabs took 0.934 of the default's time at 4,096 balanced tokens, ahead of the [q15](glossary.md#kernel-objects) format at 0.950. However, the f16 build fails 100 of the 350 rows of the correctness matrix. Its elements outside the tolerance are not rounding ties, because each partial output is rounded to 11 significant bits and an output element sums at least 8 of them. The code of this format is not in the published kernel.
 
 ### q15 without Channel Exponents
 
 The q15 format stores the 8 output channels of a slot in 16 bits each, with one exponent that they share. A slot is four adjacent columns in each of two neighboring 16-column blocks. The format passed the correctness matrix on synthetic weights. A probe with one scaled channel was the first to show where it fails. When one channel is at least 16 times as large as its neighbors in the slot, the format puts elements outside the tolerance that the default build keeps inside it.
 
-We then sampled the public DeepSeek-V3 checkpoint ([results/real_weights.csv](../results/real_weights.csv)). In 2 of the 12 sampled experts of the last layer, the widest slots hold channel norms that are 22.0 and 29.0 times apart. In the other sampled layers the channel norms of a slot stay within a factor of 4.45. The sample and the counts are given in [6. Experiments](06-experiments.md#tolerance-of-the-fast-variant). The fast variant now adds one power-of-two exponent per expert and channel. In the code `slab_cs` adds the exponents, and `slab_q15` alone is the format without them.
+We then sampled the public DeepSeek-V3 checkpoint ([results/real_weights.csv](../results/real_weights.csv)). In 2 of the 12 sampled experts of the last layer, the widest slots hold channel norms that are 22.0 and 29.0 times apart. In the other sampled layers the channel norms of a slot stay within a factor of 4.45. The sample and the counts are given in [6. Experiments](06-experiments.md#tolerance-of-the-fast-variant). The fast variant now adds one power-of-two exponent per expert and channel. In `ZMoeConfig` the field `slab_cs` adds the exponents, and `slab_q15` alone is the format without them.
 
 ## Techniques Borrowed from the Baseline
 
@@ -98,7 +98,7 @@ A second wavefront on a SIMD could fill the gaps that the first one leaves in th
 
 ### Slabs in 64-Byte Blocks
 
-In the first layout a slab store consisted of 16 parts of 64 bytes, each of which was half of a 128-byte line. The trace shows that such a store stalled for 382 ticks when it was issued. Blocks of 64 bytes make every store one contiguous KiB. On the first system, however, the call then took 1.025 to 1.030 times as long at 4,096 balanced tokens. The stores now moved whole lines while the reducers read half lines, and in the trace the loop of the reducers took 2.27 times as many ticks per iteration. Row records of 128 bytes, which keep both sides on whole lines, gave a ratio of 0.975 to 0.979 and are the default. In the code the layout that lost is `slab_blk=("sl",)`.
+In the first layout a slab store consisted of 16 parts of 64 bytes, each of which was half of a 128-byte line. The trace shows that such a store stalled for 382 ticks when it was issued. Blocks of 64 bytes make every store one contiguous KiB. On the first system, however, the call then took 1.025 to 1.030 times as long at 4,096 balanced tokens. The stores now moved whole lines while the reducers read half lines, and in the trace the loop of the reducers took 2.27 times as many ticks per iteration. Row records of 128 bytes, which keep both sides on whole lines, gave a ratio of 0.975 to 0.979 and are the default. The code of the layout that lost is not in the published kernel.
 
 ### Storing h Instead of Partial Outputs
 
@@ -113,6 +113,8 @@ If h were written to memory and read back in place of the slabs, y would have on
 | One chain for pieces of 8 units | The ratio was 0.968 to 0.983 at 5 and 8 tokens, but 1-token decode, which never runs this chain, became 0.4 to 1.0 % slower. We do not know why a longer kernel slows those calls. |
 | Row records of 256 bytes | The ratio was 1.017 at 4,096 balanced tokens on the first system. |
 | The h scratch in blocks along K | In the trace its stores went from 69 to 29 ticks, and the time of the call did not change. Both were measured on the first system. |
+
+Of the ideas in this table, the published kernel contains only the deeper ring at 1-token decode.
 
 ## See Also
 

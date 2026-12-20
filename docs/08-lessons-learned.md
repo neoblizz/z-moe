@@ -2,7 +2,7 @@
 
 # 8. Lessons Learned
 
-In this chapter we look back at the eight days in which we built and measured the kernel. We give the timeline and the results as they stood on each day, then describe what we got wrong, and finally list the measurement practices that we adopted. On day 2 the kernel looked like a clear win over the baseline at its default configuration. On day 3 we compared it with the baseline at its best configuration, and it won 3 of 22 standard points. Against that configuration the current kernel wins 15 of 23 points on system A and 14 of 22 on system B. The first complete kernel can still be rebuilt from the current source with the settings that are stored in `TAG_VALUES` in [zmoe/kernel/zmoe.py](../zmoe/kernel/zmoe.py).
+In this chapter we look back at the eight days in which we built and measured the kernel. We give the timeline and the results as they stood on each day, then describe what we got wrong, and finally list the measurement practices that we adopted. On day 2 the kernel looked like a clear win over the baseline at its default configuration. On day 3 we compared it with the baseline at its best configuration, and it won 3 of 22 standard points. Against that configuration the current kernel wins 15 of 23 points on system A and 14 of 22 on system B. The first complete kernel can still be rebuilt from the current source with the settings that are stored in `TAG_VALUES` in [zmoe/kernel/config.py](../zmoe/kernel/config.py).
 
 A ratio in this chapter is one time divided by another time from the same run, so a ratio below 1 means that the first time is the shorter one. Systems A and B, the first system, held timing and the holds that are not counted are defined in [1. The Problem](01-the-problem.md#terms-and-conventions).
 

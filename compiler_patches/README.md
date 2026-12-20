@@ -49,7 +49,7 @@ We worked around the two faults in the source before we had the patch. `ZMoeConf
 unused 8-byte argument behind every argument of the compute kernel, so that no two argument loads are
 adjacent and LLVM cannot merge them. The results are the same bit for bit. The property
 `ZMoeConfig.GAP` says which builds have the gaps. These are the builds with a half-size slab, which
-include the fast variant, and the builds with one of six other optional features. The seven default
+include the fast variant, and the builds with one of two other optional features. The seven default
 builds (MXFP4 weights at 16, 32, 64 and 128 rows, bf16 weights at 16, 32 and 64) have no gaps and pass
 the detector at the pinned FlyDSL and LLVM. Any build outside those seven, and any build made by
 another compiler, is unchecked until the detector has read it, which is why the guard runs by default.

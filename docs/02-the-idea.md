@@ -49,7 +49,7 @@ Consider the smallest possible call, which has one token and its eight experts. 
 (3, 4)
 ```
 
-Every workgroup receives 42 or 43 units, and it evaluates the division itself from its own index. A workgroup therefore does not search or look anything up, and it does not have to ask another workgroup what work is left. The kernel's version of this division is the function `unit_range` in [zmoe/kernel/zmoe.py](../zmoe/kernel/zmoe.py).
+Every workgroup receives 42 or 43 units, and it evaluates the division itself from its own index. A workgroup therefore does not search or look anything up, and it does not have to ask another workgroup what work is left. The kernel's version of this division is the function `unit_range` in [zmoe/kernel/config.py](../zmoe/kernel/config.py).
 
 The index `w` is the rank of the workgroup, which it computes from its launch id. On this device family launch ids go to the XCDs round-robin, so launch id `i` runs on XCD `i % 8`. When r workgroups have work, the rank of launch id `i` is `x * (r // 8) + min(x, r % 8) + i // 8` with `x = i % 8`, and the function `xcd_rank` computes it. Consecutive ranks, which are neighbors on the work line, are then on the same XCD. At r = 256, for example, the launch ids 0, 8, 16 and so on are the ranks 0 to 31 on XCD 0. With six workgroups the rank is equal to the launch id.
 

@@ -4,7 +4,7 @@
 
 In this chapter we list the command behind every table and figure, say what the commands need, and report what we ran again from the published tree. Every figure in chapters 1 to 8 can be redrawn on a laptop from the stored data. For the points that we held again, the ratios lie within 0.03 of the ratios of record, and each has the same class (win, tie or loss) as in the record. The scripts are in [benchmarks/](../benchmarks/), the data are in [results/](../results/), and the scripts that draw the figures are in [docs/anim/](anim/).
 
-Run all commands from the root of the repository. Days 9 and 10 were the release check, in which we ran the scripts and tests from the published tree. We ran the scripts on system B and the kernel's own suite on system A, and on day 10 we made a last pass of the checks below on system A. The benchmark scripts that changed after day 9 were run again on day 10, and [benchmarks/README.md](../benchmarks/README.md) says which ones. Systems A and B and held timing are defined in [1. The Problem](01-the-problem.md#terms-and-conventions) and in the [Glossary](glossary.md#measurement).
+Run all commands from the root of the repository. Days 9 and 10 were the release check, in which we ran the scripts and tests from the published tree. We ran the scripts on system B and the kernel's own suite on system A, and on day 10 we made a last pass of the checks below on system A. The benchmark scripts that changed after day 9 were run again on day 10, and [benchmarks/README.md](../benchmarks/README.md) says which ones. After these runs we cut the kernel source down, which also changed one line of the driver of the byte counts, and the sections [Checking the Published Kernel](#checking-the-published-kernel) and [Tests](#tests) say what we ran again from the tree as it is now. Systems A and B and held timing are defined in [1. The Problem](01-the-problem.md#terms-and-conventions) and in the [Glossary](glossary.md#measurement).
 
 ## What You Can Run Where
 
@@ -59,7 +59,7 @@ The table of real calls in chapter 2 gives tile counts over several routing draw
 
 ## Checking the Published Kernel
 
-We checked that the kernel in this tree compiles to the same instructions and returns the same output bits as the kernel that we measured. On day 9 we compiled the seven default builds and the same seven builds with `fast=True`, once from this tree and once from the tree that we used to measure the numbers of record. All 70 final listings have the same md5 in both trees. The SHA-256 over 94 output tensors is `405685edc9372bf9` for the default build and `84c25d0805248bac` for the fast variant, which are the hashes of record. The md5 values hold for the pinned compiler. The hashes hold for the torch build listed above, because a torch generator draws the weights on the GPU.
+We checked that the kernel in this tree compiles to the same instructions and returns the same output bits as the kernel that we measured. On day 9 we compiled the seven default builds and the same seven builds with `fast=True`, once from the published tree as it was then and once from the tree that we used to measure the numbers of record. All 70 final listings have the same md5 in both trees. After that check we cut the kernel source down and split it into modules, and on day 10 the commands below printed the same 70 md5 values and the same two hashes from the tree as it is now. The SHA-256 over 94 output tensors is `405685edc9372bf9` for the default build and `84c25d0805248bac` for the fast variant, which are the hashes of record. The md5 values hold for the pinned compiler. The hashes hold for the torch build listed above, because a torch generator draws the weights on the GPU.
 
 ```sh
 python benchmarks/check_build.py; python benchmarks/check_build.py --fast
@@ -84,7 +84,7 @@ python benchmarks/held.py --points showcase,m64dec,m1024real --baseline --aa
 
 The six ratios lie within 0.017 of the ratios of record, and three of them are more than 0.01 away. Each has the same class as in the record. Both builds win in the first row of the table, lose in the second and win in the third. The run was one job, and it ran on a different MI355X of system B than the runs of record. Inside one run a mean resolves about 0.3 %.
 
-In the last pass of day 10, on system A, we held `m64dec` alone. There the ratio of the default build was 1.130, against 1.102 of record. For the fast variant it was 1.077, against 1.052.
+In the last pass on system A, on day 10, we held `m64dec` alone. There the ratio of the default build was 1.130, against 1.102 of record. For the fast variant it was 1.077, against 1.052.
 
 From this tree we did not run the other points of the table, the queued mode beyond one short check, a new thread trace, the fast variant through the correctness matrix, or the third counter set of the byte count. For these, the numbers in this repository are the ones that we measured on days 2 to 8.
 
@@ -100,11 +100,11 @@ python3 -m pytest tests -q                # on an MI355X
 python3 -m pytest tests/kernel            # the kernel's own suite
 ```
 
-The tests come in three sets, each with its own command. The first set needs no GPU and has 154 tests, which take about 20 s on our development machine. They check the planner on the two small plans from the documentation, the algorithm in plain torch against the fp64 reference at every grid, the MXFP4 codec, the torch module, the workload generators, the static checks on made-up listings and what the examples print.
+The tests come in three sets, each with its own command. The first set needs no GPU and has 155 tests, which take about 20 s on our development machine. They check the planner on the two small plans from the documentation, the algorithm in plain torch against the fp64 reference at every grid, the MXFP4 codec, the torch module, the workload generators, the static checks on made-up listings and what the examples print.
 
-On an MI355X the second command adds the device tests of the torch layer. On system B on day 9 it reported 177 passed and 2 skipped.
+On an MI355X the second command adds the device tests of the torch layer. On system B on day 9 it reported 177 passed and 2 skipped. The tree has one more test since then, and on day 10 the command reported 178 passed and 2 skipped on the same system.
 
-The kernel's own suite runs only when you name it, as the third command does. It has 5,684 tests, and we ran it on system A on day 9. There 5,566 tests passed, 118 were skipped and 0 failed. The run took about 45 minutes of test time with a warm compile cache. [tests/kernel/README.md](../tests/kernel/README.md) lists the skipped tests, and also the 11 tests of the day-8 suite that are not in the tree, 7 of which run the baseline as a second process. Tests that launch a deliberately broken build, or two processes on one GPU, are switched off by default, because such a build can fault or hang a GPU that others share.
+The kernel's own suite runs only when you name it, as the third command does. On day 9 it had 5,684 tests, and we ran it on system A. There 5,566 tests passed, 118 were skipped and 0 failed. The run took about 45 minutes of test time with a warm compile cache. [tests/kernel/README.md](../tests/kernel/README.md) lists the skipped tests, and also the 11 tests of the day-8 suite that were not in the tree, 7 of which run the baseline as a second process. When we cut the kernel source down after that run, we also removed the tests of the switches that went out of the kernel, and the suite of this tree has 4,098 tests. On day 10 we ran a sample of 966 of them on system B. In this sample 957 tests passed, 9 were skipped and 0 failed. Tests that launch a deliberately broken build, or two processes on one GPU, are switched off by default, because such a build can fault or hang a GPU that others share.
 
 ## See Also
 
