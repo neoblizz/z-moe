@@ -23,21 +23,21 @@ RESULTS = os.path.join(style.HERE, "..", "..", "results")
 BM, BLOCK = 64, 16  # rows of a tile, rows of a row block
 STEP_US = 20  # one moving frame of a sweep
 
-TITLE = "An expert's tiles must sweep in step"
-HEADS = ["expert 1: 66 rows in two tiles", "gate and up: one sweep through the expert's weights"]
+TITLE = "Two tiles of one expert reading its weights"
+HEADS = ["66 rows of expert 1 in two tiles", "gate and up sweep through the expert's weights"]
 WEIGHTS = "the expert's weights, 23.4 MB"
 ROWS = {"before": ["64 rows, 4 blocks", "2 rows, 1 block"], "after": ["33 rows, 3 blocks", "33 rows, 3 blocks"]}
 ENDS = {"before": ["ends 652.8 µs", "ends 491.8 µs"], "after": ["ends 536.4 µs", "ends 536.4 µs"]}
 SOURCE = {"before": ["from memory", "from memory"], "after": ["from memory", "from the cache"]}
 FORMULA = "tile, position = r % 2, r // 2"
-SCALE = "1 s shows 250 µs"
-AGAIN = "Before, the call's 29 second tiles read 678.5 MB of weights again: 12.5 % of its bytes."
-PROVENANCE = "A real 576-token call, system B. Stamped build: structure, not a timing. Bytes computed from counts."
-CAPTIONS = [
-    "Two tiles in step share the weights; out of step both read them.",
-    "64 + 2 rows: the short tile runs ahead. Both read from memory.",
-    "Deal the rows evenly: 33 + 33.",
-    "Same speed: the second tile finds the weights in the cache.",
+SCALE = "1 s of animation = 250 µs"
+AGAIN = "Before the even layout the call's 29 second tiles read 678.5 MB of weights again (12.5 % of its bytes)."
+PROVENANCE = ("A real 576-token call on system B. The stamped build shows structure and is not a timing. "
+              "Bytes are computed from counts.")
+CAPTIONS = [  # one per step: out of step, the deal, in step; the finished picture carries the last
+    "With 64 + 2 rows the short tile runs ahead and both read from memory.",
+    "The even layout deals the rows in turn, which gives 33 + 33.",
+    "The tiles sweep at the same speed and the second reads from the cache.",
 ]
 
 
@@ -84,17 +84,17 @@ def check(d):
         same(f"{arm}: ends of gate and up", ENDS[arm], [f"ends {e} µs" for e in a["end"]])
     same("the deal", d["place"]["after"], [(r % k, r // k) for r in range(n)])
     same("formula", FORMULA, f"tile, position = r % {k}, r // {k}")
-    same("heads", HEADS[0], f"expert {d['expert']}: {n} rows in two tiles")
+    same("heads", HEADS[0], f"{n} rows of expert {d['expert']} in two tiles")
     each = d["again_mb"] / d["second"]  # MB of one expert's weights: what a second tile reads again
     shape = 3 * 7168 * 2048 * (4 + 8 / 32) / 8 / 1e6  # gate, up and down in MXFP4: 4 bits and a scale byte per 32
     same("the expert's weights", WEIGHTS, f"the expert's weights, {each:.1f} MB")
     same("the same by the layer's shape", f"{shape:.1f}", f"{each:.1f}")
-    same("read again", AGAIN, f"Before, the call's {d['second']} second tiles read {d['again_mb']} MB of weights again: "
-         f"{d['again_pct']:.1f} % of its bytes.")
-    same("scale", SCALE, f"1 s shows {STEP_US * 1000 // style.MOVE_MS} µs")
+    same("read again", AGAIN, f"Before the even layout the call's {d['second']} second tiles read {d['again_mb']} MB of weights "
+         f"again ({d['again_pct']:.1f} % of its bytes).")
+    same("scale", SCALE, f"1 s of animation = {STEP_US * 1000 // style.MOVE_MS} µs")
     a, b = arms["before"]["rows"], arms["after"]["rows"]
-    want = [CAPTIONS[0], f"{a[0]} + {a[1]} rows: the short tile runs ahead. Both read from memory.",
-            f"Deal the rows evenly: {b[0]} + {b[1]}.", CAPTIONS[3]]
+    want = [f"With {a[0]} + {a[1]} rows the short tile runs ahead and both read from memory.",
+            f"The even layout deals the rows in turn, which gives {b[0]} + {b[1]}.", CAPTIONS[2]]
     same("captions", CAPTIONS, want)
     same("after: in step", len(set(arms["after"]["end"])), 1)
     ends = [e for a in arms.values() for e in a["end"]]
@@ -162,13 +162,16 @@ def frame(d, caption, arm, at=None, t=0.0, done=False, formula=False, again=Fals
             c.text(BAR_X + 8, LANE_Y[j] + LANE_H / 2 - 1, SOURCE[arm][j], "label", "medium", "ink", "lm")
     c.text(CLOCK_X, 190, "clock", "label", "regular", "ink 2")
     c.text(CLOCK_X + 44, 190, f"{t:.1f} µs", "label", "mono")
-    c.text(BAR_X + BAR_W, 190, SCALE, "label", "regular", "ink 2", "rs")
+    clock_end = CLOCK_X + 44 + c.text_width("000.0 µs", "label", "mono")
+    assert c.w - M - c.text_width(SCALE) >= clock_end + 16, "the scale runs into the clock"
+    c.text(c.w - M, 190, SCALE, "label", "regular", "ink 2", "rs")
     if formula:
         c.text(M, 190, FORMULA, "label", "mono")
     if again:
         c.text(M, 216, AGAIN, "label", "regular", "ink 2")
     assert len(caption) <= style.CAPTION_MAX, (len(caption), caption)
     c.text(M, H - 44, caption, "caption", "medium")
+    assert c.text_width(PROVENANCE, "provenance") <= style.WIDTH - 2 * M, "the provenance line is too long"
     c.text(M, H - 22, PROVENANCE, "provenance", "regular", "ink 2")
     return c
 
@@ -176,25 +179,25 @@ def frame(d, caption, arm, at=None, t=0.0, done=False, formula=False, again=Fals
 def timeline(d):
     tl, cap = Timeline(), CAPTIONS
     end = {arm: max(a["end"]) for arm, a in d["arms"].items()}
-    tl.add(frame(d, cap[0], "after", t=end["after"], done=True, formula=True, again=True), style.FIRST_HOLD_MS, "finished")
+    tl.add(frame(d, cap[2], "after", t=end["after"], done=True, formula=True, again=True), style.FIRST_HOLD_MS, "finished")
 
     # Out of step: the clock runs linearly, 20 µs a frame; a reader is as far as its share of the sweep.
-    tl.add(frame(d, cap[1], "before"), 1200, "out of step")
+    tl.add(frame(d, cap[0], "before"), 1200, "out of step")
     for t in range(STEP_US, int(end["before"]) + 1, STEP_US):
-        tl.add(frame(d, cap[1], "before", t=float(t)), style.MOVE_MS, "out of step")
-    tl.add(frame(d, cap[1], "before", t=end["before"], done=True), 1800, "out of step")
+        tl.add(frame(d, cap[0], "before", t=float(t)), style.MOVE_MS, "out of step")
+    tl.add(frame(d, cap[0], "before", t=end["before"], done=True), 1800, "out of step")
 
     # The deal: row r goes to tile r % 2, position r // 2.
-    tl.add(frame(d, cap[2], "before", formula=True), 400, "deal")
+    tl.add(frame(d, cap[1], "before", formula=True), 400, "deal")
     for f in range(1, DEAL):
-        tl.add(frame(d, cap[2], "after", at=cells(d, "before", "after", f / DEAL), formula=True), style.MOVE_MS, "deal")
-    tl.add(frame(d, cap[2], "after", formula=True), 1500, "deal")
+        tl.add(frame(d, cap[1], "after", at=cells(d, "before", "after", f / DEAL), formula=True), style.MOVE_MS, "deal")
+    tl.add(frame(d, cap[1], "after", formula=True), 1500, "deal")
 
     # In step.
-    tl.add(frame(d, cap[3], "after", formula=True), 400, "in step")
+    tl.add(frame(d, cap[2], "after", formula=True), 400, "in step")
     for t in range(STEP_US, int(end["after"]) + 1, STEP_US):
-        tl.add(frame(d, cap[3], "after", t=float(t), formula=True), style.MOVE_MS, "in step")
-    tl.add(frame(d, cap[3], "after", t=end["after"], done=True, formula=True, again=True), style.LAST_HOLD_MS, "in step")
+        tl.add(frame(d, cap[2], "after", t=float(t), formula=True), style.MOVE_MS, "in step")
+    tl.add(frame(d, cap[2], "after", t=end["after"], done=True, formula=True, again=True), style.LAST_HOLD_MS, "in step")
     return tl
 
 

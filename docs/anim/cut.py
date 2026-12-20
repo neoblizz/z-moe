@@ -16,14 +16,14 @@ EXPERTS = 256
 G = 6
 UNIT = 100  # the unit that is traced back to its tile
 
-TITLE = "Flatten, then cut by arithmetic"
-PROVENANCE = "One token and its eight experts on six workgroups: the kernel's equal-unit cut."
+TITLE = "A work line of 256 units cut for six workgroups"
+PROVENANCE = "One token and its eight experts on six workgroups, with the kernel's equal-unit cut."
 CAPTIONS = [
-    "One line of work, six equal shares.",
-    "One token, eight experts: 8 tiles of 32 units.",
-    "Flatten: unit = 32 x tile + slice.",
+    "The number under a mark is cut[w], the first unit of workgroup w.",
+    "Each of the eight experts of the token is one tile of 32 units.",
+    "The tiles are laid end to end, so that unit = 32 x tile + slice.",
     "Workgroup w owns the units from cut[w] to cut[w + 1].",
-    "A unit finds its tile by a divmod: no table, no search.",
+    "A divmod gives the tile of a unit without a table or a search.",
 ]
 
 
@@ -119,6 +119,7 @@ def frame(d, caption, at=None, rows=False, ruler=False, formula=False, marks=(),
     assert len(caption) <= style.CAPTION_MAX, (len(caption), caption)
     c.text(M, H - 44, caption, "caption", "medium")
     c.text(M, H - 22, PROVENANCE, "provenance", "regular", "ink 2")
+    assert M + c.text_width(PROVENANCE, "provenance") <= style.WIDTH - M, "the provenance line is too long"
     return c
 
 

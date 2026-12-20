@@ -1,11 +1,11 @@
 # Byte Counts
 
-The workgroups of a call share one memory stream
-([docs/04-where-the-time-goes.md](../../docs/04-where-the-time-goes.md)). These scripts count the bytes that pass
-through it with the hardware counters at the L2 cache of each XCD, per kernel dispatch, and put the count next to
-what the call needs by arithmetic.
+The workgroups of a call share one memory stream, as [4. Where the Time Goes](../../docs/04-where-the-time-goes.md) describes.
+The scripts in this directory count the bytes that pass through this stream for each kernel dispatch, using the
+hardware counters at the L2 cache of each XCD. They put the count next to the number of bytes that the call needs,
+which we compute by arithmetic.
 
-| File | What it does | Needs | Time |
+| File | Description | Requirements | Time |
 |---|---|---|---|
 | `pmc.sh` | one `rocprofv3` run with up to four counters around a driver | one MI355X, rocprofv3 of ROCm 7.2.0 | the driver's time |
 | `cal.py` | driver: three torch kernels of known byte volume, to calibrate what a request is worth | torch | 2 s |
@@ -16,8 +16,9 @@ what the call needs by arithmetic.
 
 ## Steps
 
-A counter set is at most four counters, so one point takes three runs of the same driver: the read requests by
-size (`R`), the write requests with hits and misses (`W`), and what arrives at the L2 (`Q`).
+A counter set holds at most four counters, so one point takes three runs of the same driver. The first run counts
+the read requests by size (`R`), the second the write requests with hits and misses (`W`), and the third what
+arrives at the L2 (`Q`).
 
 ```sh
 R=TCC_EA0_RDREQ_sum,TCC_EA0_RDREQ_32B_sum,TCC_EA0_RDREQ_64B_sum,TCC_EA0_RDREQ_128B_sum
@@ -37,24 +38,27 @@ python $B/need.py out/z_r.json out/b_r.json --json out/need.json
 python $B/table.py out --held held.json --out out/tables.md
 ```
 
-The file names matter to `table.py`: `z_` is the default, `f_` the fast variant (`--runs fast@m64dec`), `b_` the
-baseline, and `_r`, `_w`, `_q` the three counter sets. Give the baseline the configuration that `held.py --baseline`
-names as the fastest for the point, in the spelling that starts with `B`. `--held` takes the json of `held.py` and
-adds the time per call; without it the table of bytes against time has no rows.
+`table.py` recognizes its inputs by their file names. The prefix `z_` stands for the default, `f_` for the
+fast variant (`--runs fast@m64dec`) and `b_` for the baseline, and the suffixes `_r`, `_w` and `_q` stand
+for the three counter sets. For the baseline, pass the configuration that `held.py --baseline` names as the
+fastest for the point, in the spelling that starts with `B`. The option `--held` takes the json of `held.py`
+and adds the time per call. Without it the table of bytes against time has no rows.
 
 ## What We Ran
 
-On day 9, on system B, we ran the steps above without `--held`, with rocprofv3 1.1.0: the calibration and one
-counted point, 64-token decode with replayed routing, for the default and for the baseline, each with the read set
-and the write set. The eight commands took 98 s, one process after the other on one MI355X.
+On day 9 we ran the steps above on system B with rocprofv3 1.1.0 and without `--held`. The run covered the calibration
+and one counted point, 64-token decode with replayed routing, for the default and for the baseline, each with the read
+set and the write set. The eight commands ran one after the other on one MI355X and took 98 s.
 
-Calibration, measured: `add` and `copy` read 2,048 MiB in 16,777,216 requests of 128 B and 184 to 216 requests of
-64 B, so the counted bytes are 1.00001 of the true ones. `fill_`, `add` and `copy` wrote 2,048 MiB in 33,554,432
-requests of 64 B: 1.00000.
+In the calibration, `add` and `copy` read 2,048 MiB, and we measured 16,777,216 requests of 128 B and 184 to 216
+requests of 64 B for these reads. The counted bytes are therefore 1.00001 of the true ones. `fill_`, `add` and
+`copy` wrote 2,048 MiB, and we measured 33,554,432 requests of 64 B for these writes, so the counted bytes are
+1.00000 of the true ones.
 
-One call at 64-token decode (seed 0; mean of the last 8 of 12 calls; MB of 10^6 B):
+The table below shows one call at 64-token decode with seed 0. The read and write columns are measured and
+the needed bytes are computed. Each measured value is the mean of the last 8 of 12 calls, and MB stands for 10^6 B.
 
-| Kernel | Read MB, measured | Write MB, measured | Needed read / write MB, computed | Read over needed | L2 hit rate |
+| Kernel | Read MB | Write MB | Needed read / write MB | Read over needed | L2 hit rate |
 |---|---|---|---|---|---|
 | Z-MoE default: `zmoe`, one launch | 3,479 | 43.2 | 3,478 / 43.0 | 1.000 | 17.9 % |
 | baseline: first kernel | 2,281 | 2.1 | 2,285 / 2.1 | 0.998 | 14.2 % |
@@ -62,17 +66,18 @@ One call at 64-token decode (seed 0; mean of the last 8 of 12 calls; MB of 10^6 
 | baseline: sorter, two kernels | 0.2 | 1.0 | 0 / 0.9 | | 78.6 % |
 | baseline `B16/tn=64/kw=4/tk2=128`: the call, four launches | 3,426 | 10.4 | 3,433 / 10.4 | 0.998 | 17.2 % |
 
-The bytes are those of record ([results/bytes.csv](../../results/bytes.csv), system B, day 7: 3,479.8 and 43.2 MB
-for the default, 3,426.1 and 10.4 MB for the baseline). The L2 hit rate of the default is 17.9 % here and 20.4 % in
-the record; the baseline's is 17.2 % in both. We do not know why the default's differs.
+The bytes agree with the record ([results/bytes.csv](../../results/bytes.csv)), which was measured on system B on day 7.
+For the default the record has 3,479.8 and 43.2 MB. For the baseline it has 3,426.1 and 10.4 MB. The L2 hit rate of
+the default is 17.9 % in this run and 20.4 % in the record, whereas that of the baseline is 17.2 % in both. We do not
+know why the hit rate of the default differs.
 
-We did not run the third counter set or the fast variant on day 9. The scripts differ from the ones behind
-[results/bytes.csv](../../results/bytes.csv) in three ways. Kernels and weights have their public names. The
-calibration of record also used a stream kernel of ours that reads 2 GiB once, which is not published, and it
-listed torch's `sum`, which casts an int32 tensor to int64 first and is no kernel of known volume. The run of
-day 9 still launched `sum`; we took it out of `cal.py` after that run. `table.py` takes its points from the runs
-it is given, where the one of record had a fixed list.
+We did not run the third counter set or the fast variant on day 9. The scripts differ from the ones that
+produced [results/bytes.csv](../../results/bytes.csv) in three ways. First, kernels and weights have their public names.
+Second, the calibration of record also used a stream kernel of ours that reads 2 GiB once, which is not published.
+It also listed torch's `sum`, which casts an int32 tensor to int64 first and is not a kernel of known volume.
+The run of day 9 still launched `sum`, and we took it out of `cal.py` after that run. Third, `table.py` takes its
+points from the runs that it is given, whereas the script of record had a fixed list.
 
-`table.py` printed the numbers above on day 9 and has changed since. On day 10 the script as it is here ran
-without a GPU, on an input made up in the format of `parse.py` and `need.py`: it prints its four tables, the
-second one with a row per point when `--held` gives the times.
+`table.py` printed the numbers above on day 9 and has changed since then. On day 10 we ran the script as it is
+here without a GPU, on a made-up input in the format of `parse.py` and `need.py`. It prints its four tables, and
+the second one has a row per point when `--held` gives the times.

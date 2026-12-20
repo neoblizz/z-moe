@@ -1,13 +1,14 @@
 # Benchmarks and Checks
 
-Every claim of this repository about speed or correctness comes from a script in this directory. Each is a plain
-Python or shell script with a docstring that says what it measures, what it needs and how long it takes. This page
-lists them and then gives four checks that we ran from this tree on system B, each with its command and the output
-it printed. The output bits and the correctness matrix ran on day 9; the build check and the held timing ran on
-day 10, with the scripts as they are here. Those runs show that the published tree is the kernel we measured and
-that the scripts work. The numbers of record are in [results/](../results) and are older: days 2 to 8.
+This directory contains the scripts behind every claim about speed or correctness in this repository. Each one is
+a plain Python or shell script, and its docstring says what the script measures, what it needs and how long it takes.
+This page lists the scripts and then shows four checks that we ran from this tree on system B, each with its command
+and the output that it printed. We ran the output-bits check and the correctness matrix on day 9, and the build
+check and the held timing on day 10 with the scripts as they are here. These runs show that the published tree is
+the kernel we measured and that the scripts work. The numbers of record are older, from days 2 to 8,
+and they are in [results/](../results).
 
-| Script | What it shows | Needs | Time | Ran in this layout |
+| Script | Description | Requirements | Time | Run from this tree |
 |---|---|---|---|---|
 | `check_build.py` | the kernels of the seven default builds and of the builds with `fast=True` compile; the miscompile detector and the static LDS check read every final ISA; spill counts; the md5 of every listing | torch, FlyDSL; no GPU | 60 s, with `--fast` 73 s | day 10 |
 | `output_bits.py` | the sha256 over the outputs of 94 calls equals the published one | one MI355X with 35 GB free; the routing trace | 126 s, with `--fast` 228 s | day 9 |
@@ -18,27 +19,28 @@ that the scripts work. The numbers of record are in [results/](../results) and a
 | [`bytes/`](bytes) | bytes between the L2 and memory per call and kernel, counted with hardware counters | one MI355X, rocprofv3 | 12 to 34 s per counter set and point | day 9: the calibration and one point, with two of the three counter sets |
 | [`trace/`](trace) | thread traces: when the matrix units are busy, where wavefront time goes | one MI355X, rocprofv3, the trace decoder | 1 to 3 minutes a launch | day 10: `matrix_units.py` on a stored export; no new capture |
 
-All of them import `zmoe` from this checkout. The ones that launch the kernel need what the kernel needs
-([docs/05-using-it.md](../docs/05-using-it.md)): a ROCm build of torch and a FlyDSL source checkout on `PYTHONPATH`.
-Points with replayed routing read the routing trace:
+The scripts that use `zmoe` import it from this checkout. Those that launch the kernel need a ROCm build of torch
+and a FlyDSL source checkout on `PYTHONPATH`.
+The kernel itself needs the same, as [5. Using Z-MoE from PyTorch](../docs/05-using-it.md) describes. Points with
+replayed routing also read the routing trace:
 
 ```sh
 export PYTHONPATH=/path/to/FlyDSL:$PYTHONPATH
 export ZMOE_ROUTING_TRACE=$PWD/benchmarks/routing/qwen3_30b_a3b_swebench_cc.npz
 ```
 
-The four checks below ran on system B with torch 2.14.1+rocm7.2, each as one command on one MI355X: checks 1 and
-4 on day 10, checks 2 and 3 on day 9.
+We ran the four checks below on system B with torch 2.14.1+rocm7.2, each as one command on one MI355X.
+Checks 1 and 4 ran on day 10, and checks 2 and 3 on day 9.
 
 ## 1. Instruction Listings
 
-`check_build.py` compiles every kernel of a build without launching it and prints the md5 of each final ISA
-listing. On day 9 we ran it from this tree, and we ran the same check from the tree that the numbers of record were
-measured with, on the same machine and compiler. Then we compared the listings of every build: the compute kernel,
-the two plan kernels and the two sorter kernels, for the seven default builds and for the same seven with
-`fast=True`. All 70 are equal, so the machine code is the same. The kernel files of the two trees differ in
-comments and docstrings, and in one constant of a cost model that only the tests use, which is written as its value. The output below is of day 10, from this tree as it is now, and has the same 70 md5
-values.
+`check_build.py` compiles every kernel of a build without launching it and prints the md5 of each final ISA listing.
+On day 9 we ran it from this tree and from the tree that we used to measure the numbers of record, on the same
+machine and with the same compiler. We then compared the listings of the compute kernel, the two plan kernels and
+the two sorter kernels of every build, for the seven default builds and for the same seven with `fast=True`. All 70
+listings are equal, so the machine code is the same. The kernel files of the two trees differ in comments and
+docstrings, and in one constant of a cost model that only the tests use, which is written as its value. The
+output below is from day 10, from this tree as it is now, and it has the same 70 md5 values.
 
 ```sh
 python benchmarks/check_build.py
@@ -70,11 +72,11 @@ bf16 h64 : clean   | detector 0 confirmed (plan 0, stale lanes 4) | LDS check 0 
 check_build [fast=True]: 7 builds, 7 clean, 0 flagged, 0 not built; 73 s; nothing was launched
 ```
 
-The second run had the GPU hidden from the process: the check needs none. `fast=True` changes the four MXFP4
-builds and leaves the three bf16 builds as they are. The md5 values belong to one compiler, the FlyDSL and LLVM
-that [docs/05-using-it.md](../docs/05-using-it.md) pins, without the patch of
-[compiler_patches/](../compiler_patches); another compiler gives other listings, and then the verdict column is
-what counts.
+The check does not need a GPU, and in the second run the GPU was hidden from the process. `fast=True` changes
+the four MXFP4 builds and leaves the three bf16 builds as they are. The md5 values hold for one compiler only,
+which is the FlyDSL and LLVM that [5. Using Z-MoE from PyTorch](../docs/05-using-it.md) pins,
+without the patch in [compiler_patches/](../compiler_patches). With another compiler the listings differ,
+and the check is then decided by the verdict column.
 
 ## 2. Output Bits
 
@@ -92,12 +94,12 @@ first differing call: none
 retries 0, fallbacks 0; 228 s; torch 2.14.1+rocm7.2 on AMD Instinct MI355X; the reference was written with torch 2.14.1+rocm7.2
 ```
 
-`405685edc9372bf9` is the hash the default has had since day 4, and `84c25d0805248bac` is the fast variant's. Of
-the 94 calls of the fast variant, 12 have the default's bits. The fast run above says that its reference has no
-hash per call: the reference file then held only the total of the fast variant. Its per-call list in
-`output_bits_ref.json` was written by that run, which was the second of two runs of the fast variant on day 9, on
-two GPUs, with the same total. The reference holds for the torch build named in the last line, because the weights
-are drawn by a torch generator on the GPU.
+The default build has had the hash `405685edc9372bf9` since day 4, and the fast variant has the hash `84c25d0805248bac`.
+Of the 94 calls of the fast variant, 12 have the same bits as the default. The fast run above reports that its reference
+has no hash per call, because at that time the reference file held only the total of the fast variant. That run wrote
+the per-call list of the fast variant into `output_bits_ref.json`. It was the second of two runs of the fast variant
+that we made on day 9 on two GPUs, and both runs gave the same total. The reference holds for the torch build named
+in the last line, because a torch generator draws the weights on the GPU.
 
 ## 3. Correctness Matrix
 
@@ -105,8 +107,8 @@ are drawn by a torch generator on the GPU.
 python benchmarks/correctness_matrix.py
 ```
 
-It prints two header lines and then one line per row. The header lines, the first row and the two rows of the
-4,096-token point at grids 1 and 257:
+The script prints two header lines and then one line per row. The block below shows the header lines, the first
+row and the two rows of the 4,096-token point at grids 1 and 257:
 
 ```
 # Z-MoE correctness matrix: default, 20 launches per row; torch 2.14.1+rocm7.2; AMD Instinct MI355X
@@ -116,17 +118,18 @@ dsv3     mxfp4 showcase: balanced                  4096  128  256  128..128     
 dsv3     mxfp4 showcase: balanced                  4096  128  256  128..128    257    1.383     18 all (4 flips, 4 tok, 6e-05 ulp)     1.66e-03  20/20  (0, 0, 0)    PASS(ties)
 ```
 
-and at the end
+At the end it prints:
 
 ```
 # rows with elements outside the tolerance: 112; elements outside per row 1..238; all cleared by flipping at most 4 neurons per token, each within 6e-05 ulp of a bf16 rounding tie of h (limit 1e-03)
 # TOTAL rows 350: PASS 238, PASS(ties) 112, FAIL 0; launches 7000; rows that do not repeat bit for bit 0; rows with a status word or a retry 0; largest err/tol 3.232; largest outside 238; 395 s
 ```
 
-The counts are those of record: 238 PASS, 112 PASS(ties), 0 FAIL ([results/correctness.csv](../results/correctness.csv)).
-A row with ties has elements outside the tolerance that are all rounding ties of the intermediate h at bf16: the
-kernel rounds h from fp32 accumulators and the reference from fp64. The script accepts a tie only when the exact h
-lies within 0.001 ulp of it; the farthest one in this run was 6e-05 ulp away.
+The run gave 238 PASS, 112 PASS(ties) and 0 FAIL,
+which are the counts of the record ([results/correctness.csv](../results/correctness.csv)). In a row with ties,
+the elements outside the tolerance are all rounding ties of the intermediate h at bf16, where the kernel rounds h
+from fp32 accumulators and the reference rounds it from fp64. The script accepts a tie only when the exact h lies
+within 0.001 ulp of it, and the farthest one in this run was 6e-05 ulp away.
 
 ## 4. Held Timing
 
@@ -154,12 +157,14 @@ default = [default]; fast = [fast=True]; default~aa = [default]; held 6 s x 2 ro
 RESOLUTION of this run (A/A: default held a second time, as one more instance in the same arena): showcase sync 1.0016 (0.9986-1.0047) by mean 1.0009 (0.9978-1.0040), m64dec sync 0.9999 (0.9998-1.0000) by mean 0.9991 (0.9986-0.9995), m1024real sync 0.9848 (0.9793-0.9904) by mean 1.0029 (1.0028-1.0029); the worst round is 0.0207 from 1 (by mean 0.0040): a ratio nearer to 1 than that is not an effect
 ```
 
-`showcase` is the 4,096-token balanced point, `m64dec` 64 tokens with replayed decode routing and `m1024real` 1,024
-tokens with replayed prefill routing, all on the DeepSeek-V3 layer with MXFP4 weights. A ratio is Z-MoE's time over
-the baseline's, so a value below 1 means Z-MoE is faster. Next to the table of record
-([results/table_of_record.csv](../results/table_of_record.csv), system B, mode sync, by mean):
+All three points use the DeepSeek-V3 layer with MXFP4 weights. `showcase` is the 4,096-token balanced point,
+`m64dec` is 64 tokens with replayed decode routing, and `m1024real` is 1,024 tokens with replayed prefill routing.
+A ratio is the time of Z-MoE divided by the time of the baseline, so a value below 1 means that Z-MoE is faster.
+The following table puts this run of day 10 next to the table of record
+([results/table_of_record.csv](../results/table_of_record.csv), system B, mode sync, by mean). The two columns of
+mean times are from this run.
 
-| Point | Arm | Mean µs, day 10 | Baseline mean µs, day 10 | Ratio, day 10 | Ratio of record | Difference | A/A of the run, day 10 |
+| Point | Arm | Mean µs | Baseline mean µs | Ratio of this run | Ratio of record | Difference | A/A of this run |
 |---|---|---|---|---|---|---|---|
 | showcase | default | 2,224.0 | 2,737.2 | 0.8125 | 0.8213 | -0.0088 | 1.0009 |
 | showcase | fast | 2,133.6 | 2,737.2 | 0.7795 | 0.7850 | -0.0055 | |
@@ -168,31 +173,35 @@ the baseline's, so a value below 1 means Z-MoE is faster. Next to the table of r
 | m1024real | default | 1,173.1 | 1,192.0 | 0.9842 | 0.9686 | +0.0156 | 1.0029 |
 | m1024real | fast | 1,101.3 | 1,192.0 | 0.9240 | 0.9077 | +0.0163 | |
 
-The six ratios lie within 0.017 of the ones of record, and each has the class it has there: two wins at the
-4,096-token point, two losses at 64-token decode, two wins at 1,024 tokens. The baseline's fastest configuration is
-the one of record at all three points. A/A is the resolution inside one run, and all six differences are larger
-than it: the table of record is another run, of day 8 and on other MI355X of system B, and these numbers do not
-replace it. Three differences are above 0.01, the smallest margin by which the table of record tells a win or a
-loss from a tie: the default at `m64dec` and both arms at `m1024real`. The mean times of this run are 1.0 to
-3.6 % above those of record, for the baseline as for Z-MoE. The table of record leaves five holds out
-([docs/06-experiments.md](../docs/06-experiments.md)); `held.py` reports every hold it times.
+The six ratios are within 0.017 of the ratios of record, and each is in the same class as in the table of record.
+There are two wins at the 4,096-token point, two losses at 64-token decode and two wins at 1,024 tokens. At all three
+points the fastest configuration of the baseline is the same as in the record. The A/A ratio gives
+the resolution inside one run. All six differences are larger than this resolution, because the table of record is
+another run, made on day 8 on other MI355X GPUs of system B. The numbers of this run do not replace it. Three
+differences, those of the default at `m64dec` and of both arms at `m1024real`, are above 0.01, the smallest margin by
+which the table of record tells a win or a loss from a tie. The mean times of this run are 1.0 to 3.6 % above those
+of record, for the baseline as well as for Z-MoE.
+The table of record leaves five holds out (see [6. Experiments](../docs/06-experiments.md)), whereas `held.py`
+reports every hold that it times.
 
-On day 10 we also ran the command at `m64dec` alone on system A, in the last check of this tree: the default read
-1.130 of the baseline's time and the fast variant 1.077, against 1.102 and 1.052 of record. The class is the same,
-and both are 0.025 to 0.028 further from the baseline than the record.
+On day 10 we also ran the command at `m64dec` alone on system A, in the last check of this tree. There the default
+took 1.130 of the baseline's time and the fast variant 1.077. The ratios of record are 1.102 and 1.052. The class
+is the same in both runs, and both ratios are 0.025 to 0.028 further from the baseline than the ratios of record.
 
 ## Other Scripts
 
-`balance.py` ran on day 10 on system B at the 4,096-token balanced point, with the op's own grid: 50 stamped
-launches out of 3,000 held ones. Over the 50 launches the medians are 1,921.8 µs of busy time per workgroup, a
-spread of 7.80 % of that over the device ((max - min) / median) and a max / mean of 1.043. Work takes 88.7 % of
-compute-unit time, the wait after the end of work 0.2 % and the reduction 7.6 %. The record of days 6 to 7 for this point, from
-another MI355X of system B ([results/balance.csv](../results/balance.csv)), has 1,923.2 µs, 3.18 % and 1.018.
+We ran `balance.py` on day 10 on system B at the 4,096-token balanced point with the op's own grid. The run used
+50 stamped launches out of 3,000 held ones, and we report three medians over these 50 launches. The busy time
+per workgroup is 1,921.8 µs. Its spread over the device, defined as (max - min) / median, is 7.80 %,
+and max / mean is 1.043. Work takes 88.7 % of the compute-unit time, the wait after the end of work 0.2 %
+and the reduction 7.6 %. The record for this point ([results/balance.csv](../results/balance.csv)) was measured
+on days 6 to 7 on another MI355X of system B. Its median busy time, spread and max / mean are
+1,923.2 µs, 3.18 % and 1.018.
 
-[bytes/](bytes) has its own page. On day 9 its calibration and one counted point ran from this tree: at 64-token
-decode the default read 3,479 MB from memory and wrote 43.2 MB in one call, the baseline 3,426 MB and 10.4 MB, as
-in the record.
+The byte counts in [bytes/](bytes) have their own page. On day 9 we ran the calibration and one counted point,
+64-token decode, from this tree, and the bytes of that point agree with the record. In one call the default read
+3,479 MB from memory and wrote 43.2 MB. The baseline read 3,426 MB and wrote 10.4 MB.
 
-[trace/](trace) has its own page. On day 10 `matrix_units.py` reproduced the row of the default build in
-[results/matrix_units_summary.csv](../results/matrix_units_summary.csv) from the stored export of that trace. We
-captured no new trace.
+The thread traces in [trace/](trace) also have their own page. On day 10 `matrix_units.py` reproduced the row
+of the default build in [results/matrix_units_summary.csv](../results/matrix_units_summary.csv) from the
+stored export of that trace. We did not capture a new trace.

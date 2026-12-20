@@ -18,7 +18,7 @@ SERIES = ["default", "fast_partials_only", "baseline"]  # top to bottom in a gro
 ROLE = {"default": "work", "fast_partials_only": "work 2", "baseline": "baseline"}
 NAME = {
     "default": "default",
-    "fast_partials_only": "half-size slabs: the fast variant of day 7",
+    "fast_partials_only": "half-size slabs (the fast variant of day 7)",
     "baseline": "baseline",
 }
 PARTS = [  # (key in data, role, label, the point that carries the label)
@@ -28,11 +28,10 @@ PARTS = [  # (key in data, role, label, the point that carries the label)
 ]
 
 TITLE = "Counted bytes per call"
-HEAD = ["default, x of the baseline's", "bytes", "time"]
+HEAD = ["default / baseline", "bytes", "time"]
 AXIS = "MB per call"
 TICKS = [0, 2500, 5000, 7500, 10000]
-CAPTION = "{more} % more bytes where prefill loses, {top} % more where it wins."
-PROVENANCE = ("Counted at the L2 caches, read plus written; parts computed. System B, day 7. "
+PROVENANCE = ("Counted at the L2 caches (read plus written) on system B, day 7. The parts are computed. "
               "Today's fast variant has no count.")
 NC = "n.c."  # in place of a time ratio: the baseline's hold of that point is not counted
 KEY = NC + "  not counted"
@@ -74,10 +73,7 @@ def data():
     timed = [p for p in points if not p.endswith("dec") and d[p]["default"]["time"] is not None]
     lost = [p for p in timed if d[p]["default"]["time"] > 1]
     won = [p for p in timed if d[p]["default"]["time"] < 1]
-    more = sorted({round(100 * (d[p]["default"]["bytes"] - 1)) for p in lost})
-    caption = CAPTION.format(more=more[0] if len(more) == 1 else f"{more[0]} to {more[-1]}",
-                             top=round(100 * (d[won[0]]["default"]["bytes"] - 1)))
-    return {"points": points, "at": d, "lost": lost, "won": won, "caption": caption}
+    return {"points": points, "at": d, "lost": lost, "won": won}
 
 
 def numbers(s):
@@ -111,14 +107,13 @@ def check(d):
         else:
             allowed |= {round(e["bytes"], 3)} | ({round(e["time"], 3)} if e["time"] is not None else set())
     assert [p for p in d["points"] if raw[(p, "baseline")]["call_us"] == ""] == NOT_COUNTED and NC in KEY
-    # a point without a time ratio is neither a loss nor a win here: the caption speaks of the other prefill points
+    # A point without a time ratio is neither a loss nor a win here.  Of the other prefill points the default loses
+    # one and wins one, and the column of bytes shows 1.071 and 1.452 there, which is 7 % and 45 % more bytes.
     assert d["lost"] == ["m576real"] and d["won"] == ["showcase"], (d["lost"], d["won"])
     b = {p: float(raw[(p, "default")]["counted_mb"]) / float(raw[(p, "baseline")]["counted_mb"]) for p in d["lost"] + d["won"]}
-    want = f"{b['m576real'] * 100 - 100:.0f} % more bytes"
-    want += f" where prefill loses, {b['showcase'] * 100 - 100:.0f} % more where it wins."
-    assert d["caption"] == want, (d["caption"], want)
-    assert len(d["caption"]) <= style.CAPTION_MAX, len(d["caption"])
-    return allowed | set(numbers(want))
+    assert [f"{b[p]:.3f}" for p in ("m576real", "showcase")] == ["1.071", "1.452"], b
+    assert [f"{b[p] * 100 - 100:.0f}" for p in ("m576real", "showcase")] == ["7", "45"], b
+    return allowed
 
 
 # Layout, shown px.
@@ -154,7 +149,7 @@ def layout(d):
 
 def draw(d):
     tops, bottom = layout(d)
-    H = bottom + 8 + 18 + 32 + 44
+    H = bottom + 8 + 18 + 32 + 22
     c = Recording(H)
     c.text(M, 34, TITLE, "title", "semibold")
     c.text(COLS[1], 58, HEAD[0], "label", "medium", "ink", "rs")
@@ -201,7 +196,6 @@ def draw(d):
         c.text(X0 + PX_MB * t, ya + 18, f"{t:,}", "label", "regular", "ink 2", "ms")
     c.text(M, ya + 18, AXIS, "label", "regular", "ink 2", "ls")
     c.text(COLS[1], ya + 18, KEY, "label", "regular", "ink 2", "rs")  # under the column that holds the letters
-    c.text(M, H - 44, d["caption"], "caption", "medium")
     assert c.text_width(PROVENANCE, "provenance") <= style.WIDTH - 2 * M, "the provenance line is too long"
     c.text(M, H - 22, PROVENANCE, "provenance", "regular", "ink 2")
     return c

@@ -19,13 +19,14 @@ from zmoe.plan import plan_topk
 IDS, EXPERTS, G = line.IDS, line.EXPERTS, line.G  # one token and its eight experts, of 256, on six workgroups
 LINE = 210  # the line of y whose sources are drawn
 
-TITLE = "The sum without atomics"
-PROVENANCE = "One token, its eight experts, six workgroups: the planner's plan. The flags are set in one frame: no order was measured."
+TITLE = "Reduction without atomics for one token on six workgroups"
+PROVENANCE = ("The planner's plan for one token with eight experts on six workgroups. "
+              "The order of the flags was not measured.")
 CAPTIONS = [
-    "Private slabs, plain flags, a sum in a fixed order.",
-    "Every piece stores to a slab of its own: index = tile + rank.",
-    "When its stores have landed, a workgroup sets its flag: a plain store.",
-    "Six reducers take equal shares of y. Every line is written once.",
+    "Twelve pieces store to twelve slabs, and six reducers sum them into y.",
+    "Every piece stores to its own slab, whose index is tile + rank.",
+    "A workgroup stores its slabs, then sets its flag with a plain store.",
+    "Six reducers take equal shares of y and write every line once.",
 ]
 WORDS = {6: "six", 8: "eight", 12: "twelve"}
 
@@ -51,10 +52,10 @@ def data():
         "reducers": p.reducers,
         "shares": shares,
         "line": LINE,
-        "slab_name": f"{len(pieces)} slabs, one per piece: index = tile + rank",
+        "slab_name": f"{len(pieces)} slabs, one per piece, indexed by tile + rank",
         "flag_name": "flags",
-        "y_name": f"y: {lines} lines of 64 bytes",
-        "line_name": f"line {LINE}: the sum of {len(pieces)} slabs, in a fixed order",
+        "y_name": f"y in {lines} lines of 64 bytes",
+        "line_name": f"line {LINE} is the sum of {len(pieces)} slabs in a fixed order",
         "sizes": [f"{n} lines" for n in sizes],
     }
 
@@ -98,10 +99,13 @@ def check(d):
     same("shares of y", d["shares"], shares)
     same("share sizes", d["sizes"], [f"{n} lines" for n in sizes])
     same("names", (d["slab_name"], d["y_name"], d["line_name"]),
-         (f"{len(pieces)} slabs, one per piece: index = tile + rank", f"y: {lines} lines of {32 * 2} bytes",
-          f"line {LINE}: the sum of {len(pieces)} slabs, in a fixed order"))
+         (f"{len(pieces)} slabs, one per piece, indexed by tile + rank", f"y in {lines} lines of {32 * 2} bytes",
+          f"line {LINE} is the sum of {len(pieces)} slabs in a fixed order"))
     assert 0 <= LINE < lines
-    assert WORDS[R].capitalize() + " reducers" in CAPTIONS[3] and f"{WORDS[tiles]} experts, {WORDS[G]} workgroups" in PROVENANCE
+    assert WORDS[R].capitalize() + " reducers" in CAPTIONS[3] and f"{WORDS[tiles]} experts on {WORDS[G]} workgroups" in PROVENANCE
+    same("title", TITLE, f"Reduction without atomics for one token on {WORDS[G]} workgroups")
+    same("caption of the finished picture", CAPTIONS[0],
+         f"{WORDS[len(pieces)].capitalize()} pieces store to {WORDS[len(slabs)]} slabs, and {WORDS[R]} reducers sum them into y.")
     allowed = set(range(tiles)) | set(range(ge)) | set(slabs) | set(d["unused"]) | set(sizes) | {len(pieces), lines, 64, LINE}
     drawn, text = [], engine.Canvas.text
 
@@ -169,6 +173,8 @@ def frame(d, caption, blocks=None, flags=True, marks=None, comb=True, fill=1.0):
         c.hrule(min(xs) - 0.5, BUS_Y, max(xs) - min(xs) + 1)
         c.vrule(ux(d["line"]) + 0.5, BUS_Y, YS_Y - BUS_Y - 1)
         c.text(ux(d["line"]) - 8, YS_Y - 10, d["line_name"], "label", "regular", "ink 2", "rs")
+        left = ux(d["line"]) - 8 - c.text_width(d["line_name"])
+        assert X0 + c.text_width(d["y_name"], "label", "medium") + 16 <= left, "the two names over y touch"
     for (a, b), size in zip(d["shares"], d["sizes"]):
         done = a + (b - a) * fill
         for v in range(a, b):

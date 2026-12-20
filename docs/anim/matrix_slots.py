@@ -19,13 +19,13 @@ SLOT = 16  # ticks a matrix instruction holds its matrix unit
 WINDOW_IN = "inside the third gate and up pass"  # results/README.md says where Z-MoE's window lies; the files do not
 WINDOW_PASS = 3
 
-TITLE = "One wavefront's passes, and {room} slots of one matrix unit"
-STRIP = "one Z-MoE wavefront from launch to end, to scale, in ticks"
-SLOTS = "one matrix unit over a window of {room} slots of {slot} ticks, the same length for both kernels"
+TITLE = "Passes of one wavefront and {room} slots of one matrix unit"
+STRIP = "one Z-MoE wavefront from launch to end, drawn to scale in ticks"
+SLOTS = "one matrix unit of each kernel over a window of {room} slots of {slot} ticks"
 STARTS = "a matrix instruction starts in {n} of the {room} slots"
 NONE = "no matrix instruction starts in the last {n} slots"
-CAPTION = "Z-MoE fills nearly every slot in a sweep and idles between passes."
-PROVENANCE = "DeepSeek-V3's layer shape, 4,096 balanced tokens, system B: one traced launch per kernel, not a timing."
+PROVENANCE = ("DeepSeek-V3's layer shape, 4,096 balanced tokens, system B. One traced launch per kernel. "
+              "A traced launch is not a timing.")
 FILL = {"launch": "neutral", "gate_up_pass": "work", "activation": "neutral", "hand_over": "neutral",
         "down_pass": "work 2", "slab_store": "partial", "flag_and_reduction": "partial"}
 KERNEL_ROLE = {"zmoe": "work", "baseline_first_kernel": "baseline"}
@@ -70,8 +70,8 @@ def data():
                 f"{about(max(ticks['slab_store']), 1000)}",
         "window": f"the {z['room']} slots below lie in this pass",
         "slots": SLOTS.format(room=z["room"], slot=SLOT),
-        "zmoe": [f"Z-MoE, inside gate and up pass {WINDOW_PASS}", STARTS.format(n=len(z["started"]), room=z["room"])],
-        "baseline_first_kernel": [f"the baseline's first kernel, {b['wavefronts']} wavefronts",
+        "zmoe": [f"Z-MoE (inside gate and up pass {WINDOW_PASS})", STARTS.format(n=len(z["started"]), room=z["room"])],
+        "baseline_first_kernel": [f"the baseline's first kernel ({b['wavefronts']} wavefronts)",
                                   STARTS.format(n=len(b["started"]), room=b["room"])],
         # the baseline's row is empty at its end: no instruction starts in the slots after its last one
         "none": NONE.format(n=b["room"] - 1 - b["started"][-1]),
@@ -111,8 +111,8 @@ def check(d):
         assert len(s["started"]) == issued and s["started"][-1] < s["room"]  # so no slot has two starts
     z, b = d["slots"]["zmoe"], d["slots"]["baseline_first_kernel"]
     assert z["window"] == b["window"], "the two rows are drawn over one window of ticks"
-    assert t["title"] == "One wavefront's passes, and 216 slots of one matrix unit"
-    assert t["slots"] == "one matrix unit over a window of 216 slots of 16 ticks, the same length for both kernels"
+    assert t["title"] == "Passes of one wavefront and 216 slots of one matrix unit"
+    assert t["slots"] == "one matrix unit of each kernel over a window of 216 slots of 16 ticks"
     assert t["window"] == "the 216 slots below lie in this pass"
     assert t["zmoe"][1] == "a matrix instruction starts in 208 of the 216 slots"
     assert "2 wavefronts" in t["baseline_first_kernel"][0]
@@ -121,12 +121,12 @@ def check(d):
     assert t["none"] == "no matrix instruction starts in the last 33 slots"
     assert b["started"][-1] == 182 == b["issues"][-1] // SLOT and b["room"] - 1 - 182 == 33
     assert z["started"][-1] == z["room"] - 1  # Z-MoE's row is filled to its end
-    assert SLOT_TICKS[-1] < z["room"] and len(CAPTION) <= style.CAPTION_MAX, len(CAPTION)
+    assert SLOT_TICKS[-1] < z["room"]
     print("check: every number of matrix-slots agrees with results/")
 
 
 # Layout, shown px.
-H = 442
+H = 420
 M = style.MARGIN
 X0, W = M, 672
 BAR_H = 22
@@ -201,7 +201,7 @@ def draw(d):
     x = X0 + W * SLOT_TICKS[-1] / room + c.text_width(str(SLOT_TICKS[-1])) / 2 + 4
     assert x + c.text_width("slots") <= X0 + W, "the unit of the axis runs past the window"
     c.text(x, ya + 18, "slots", "label", "regular", "ink 2")
-    c.text(M, H - 44, CAPTION, "caption", "medium")
+    assert c.text_width(PROVENANCE, "provenance") <= style.WIDTH - 2 * M, "the provenance line is too long"
     c.text(M, H - 22, PROVENANCE, "provenance", "regular", "ink 2")
     return c
 

@@ -21,9 +21,10 @@ ROWS, G = schedule.ROWS, schedule.G  # token rows of six experts, one tile each 
 WINDOW = (96, 117)  # the part of the cost line that the lower strip shows ten times wider
 
 TITLE = "Cuts on the cost line"
-NAMES = ["six tiles of {} and {} cost blocks on one cost line", "the same line from {} to {}, ten times wider"]
-CAPTION = "Cuts 1 and 3 stay where they fall. Cut 2 snaps to the end of tile 2."
-PROVENANCE = "Six tiles of 4, 1, 1, 2, 1 and 3 row blocks on four workgroups. Cost in the planner's blocks, not a timing."
+NAMES = ["six tiles of {} and {} cost blocks on the cost line", "the same line from {} to {} at ten times the scale"]
+KEY = [("ideal", "ideal cut"), ("taken", "cut taken"), ("bracket", "snap distance around a tile boundary")]  # (mark, what it is)
+PROVENANCE = ("Six tiles with 4, 1, 1, 2, 1 and 3 row blocks on four workgroups. "
+              "Costs are computed by the planner and are not measured.")
 
 
 def data():
@@ -37,9 +38,9 @@ def data():
     w = d["moved"][0]
     left = d["start"].index(d["cuts"][w - 1]) - 1  # the tile that ends where the cut went
     d["left"] = left
-    d["ideal_name"] = f"ideal cut {w}: {num(d['ideal'][w - 1])}"
+    d["ideal_name"] = f"ideal cut {w} at {num(d['ideal'][w - 1])}"
     d["taken_name"] = f"taken at {num(d['cuts'][w - 1])}, the end of tile {left}"
-    d["snap_name"] = "snap distance, by the tile's fixed cost"
+    d["snap_name"] = "snap distance (from the tile's fixed cost)"
     d["line_name"] = NAMES[0].format(", ".join(map(str, d["cost"][:-1])), d["cost"][-1])
     d["window_name"] = NAMES[1].format(*WINDOW)
     return d
@@ -91,12 +92,13 @@ def check(d):
     same("cuts that moved", d["moved"], moved)
     w = moved[0]
     left = start.index(cuts[w - 1]) - 1
-    same("name of the line", d["line_name"], f"six tiles of {', '.join(map(str, cost[:-1]))} and {cost[-1]} cost blocks on one cost line")
-    same("names", (d["ideal_name"], d["taken_name"]), (f"ideal cut {w}: {num(ideal[w - 1])}", f"taken at {num(cuts[w - 1])}, the end of tile {left}"))
-    kept = [v for v in range(1, ge) if v not in moved]
-    same("caption", CAPTION, f"Cuts {kept[0]} and {kept[1]} stay where they fall. Cut {w} snaps to the end of tile {left}.")
-    same("provenance", PROVENANCE, f"Six tiles of {', '.join(map(str, blocks[:-1]))} and {blocks[-1]} row blocks on four workgroups. "
-         "Cost in the planner's blocks, not a timing.")
+    same("name of the line", d["line_name"], f"six tiles of {', '.join(map(str, cost[:-1]))} and {cost[-1]} cost blocks on the cost line")
+    same("names", (d["ideal_name"], d["taken_name"]),
+         (f"ideal cut {w} at {num(ideal[w - 1])}", f"taken at {num(cuts[w - 1])}, the end of tile {left}"))
+    same("cuts taken at their ideal place, the cut that moved, the tile that ends there", ([1, 3], 2, 2),
+         ([v for v in range(1, ge) if v not in moved], w, left))
+    same("provenance", PROVENANCE, f"Six tiles with {', '.join(map(str, blocks[:-1]))} and {blocks[-1]} row blocks on four workgroups. "
+         "Costs are computed by the planner and are not measured.")
     assert (len(cost), ge) == (6, 4) and WINDOW[0] < ideal[w - 1] < cuts[w - 1] < WINDOW[1]
     allowed = set(range(len(cost))) | set(cost) | set(ideal) | set(cuts) | set(start) | {total} | set(snap) | set(range(WINDOW[0], WINDOW[1] + 1))
     drawn, text = [], engine.Canvas.text
@@ -120,6 +122,7 @@ M = style.MARGIN
 PXB, LINE_X, LINE_Y, LANE_H = schedule.PXB, schedule.LINE_X, schedule.LINE_Y, schedule.LANE_H
 ZOOM = 10
 Z_Y = 221
+KEY_BRACKET, KEY_GAP = 24, 24  # the key: the length of its bracket; surface between two entries
 
 
 def bracket(c, x0, x1, y):
@@ -188,6 +191,7 @@ def figure(d):
     for a, b, s in ((y - d["snap"][t], y, d["snap"][t]), (y, y + d["snap"][t + 1], d["snap"][t + 1])):
         c.text(x2((a + b) / 2), yb, f"{s:.1f}", "label", "mono", "ink", "ms")
     c.vrule(x2(y) - 0.5, Z_Y + LANE_H + 10, 4, "ink")
+    assert x2(y - d["snap"][t]) - 10 - c.text_width(d["snap_name"]) >= M, "the name of the snap distance leaves the panel"
     c.text(x2(y - d["snap"][t]) - 10, yb, d["snap_name"], "label", "regular", "ink 2", "rs")
     ya = Z_Y + LANE_H + 40
     c.hrule(LINE_X, ya, ZOOM * PXB * (hi - lo))
@@ -196,8 +200,22 @@ def figure(d):
         if v % 5 == 0 or v in (lo, hi):
             c.text(x2(v), ya + 18, num(v), "label", "regular", "ink 2", "ms")
 
-    assert len(CAPTION) <= style.CAPTION_MAX, (len(CAPTION), CAPTION)
-    c.text(M, H - 44, CAPTION, "caption", "medium")
+    kx, ky = M, H - 44  # the key, in one line: a mark, then what it is
+    for mark, words in KEY:
+        if mark == "ideal":
+            c.vrule(kx, ky - 11, 13, "ink 2")
+            kx += style.RULE + 6
+        elif mark == "taken":
+            c.vrule(kx, ky - 11, 13, "ink", style.MARK)
+            kx += style.MARK + 6
+        else:
+            assert mark == "bracket", mark
+            bracket(c, kx, kx + KEY_BRACKET, ky - 4)
+            kx += KEY_BRACKET + 6
+        c.text(kx, ky, words, "label", "regular", "ink 2")
+        kx += c.text_width(words) + KEY_GAP
+    assert kx - KEY_GAP <= style.WIDTH - M, "the key is longer than the panel"
+    assert c.text_width(PROVENANCE, "provenance") <= style.WIDTH - 2 * M, "the provenance line is too long"
     c.text(M, H - 22, PROVENANCE, "provenance", "regular", "ink 2")
     return c
 

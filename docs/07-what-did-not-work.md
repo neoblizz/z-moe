@@ -1,115 +1,123 @@
-[Z-MoE](../README.md) / [Chapters](README.md) / 7. What did not work
+[Z-MoE](../README.md) / [Documentation](README.md) / 7. What Did Not Work
 
 # 7. What Did Not Work
 
-Four of the ideas we dropped tried to put idle workgroups to use, and an idle workgroup is not capacity lost one for one: the workgroups share one memory stream. The others are grouped by the reason they failed, each with the bound that made it look right and the measurement that stopped it. Several of those we built are still fields of `ZMoeConfig` in [zmoe/kernel/zmoe.py](../zmoe/kernel/zmoe.py), off by default.
+This chapter describes the ideas that we dropped. Four of them were attempts to put idle workgroups to use. An idle workgroup, however, does not translate one for one into lost capacity, because the workgroups share one memory stream. We group the other ideas by the reason they failed, and for each one we give the bound that made it look right and the measurement that stopped it. Several of the ideas that we built are still fields of `ZMoeConfig` in [zmoe/kernel/zmoe.py](../zmoe/kernel/zmoe.py), where they are off by default.
 
-These results hold for this kernel on the AMD Instinct MI355X, at DeepSeek-V3's layer shape with 4-bit weights. A ratio is the call with the idea over the call without it, held as [chapter 6](06-experiments.md) describes; below 1 is faster. A number is measured unless it says computed, and computed means a replay of stored timestamps or a model: a bound. [Chapter 1](01-the-problem.md#terms-and-conventions) defines systems A and B and the first system; on the first system both variants were called in one process on one GPU.
+The results hold for this kernel on the AMD Instinct MI355X, at the layer shape of DeepSeek-V3 with 4-bit weights. A ratio in this chapter is the time of the call with the idea divided by the time of the call without it, so a ratio below 1 means that the call with the idea is faster. Both calls are measured with held timing, which is described in [6. Experiments](06-experiments.md). A number is measured unless we say that it is computed. A computed number comes from a replay of stored timestamps or from a model, which makes it a bound. Systems A and B and the first system are defined in [1. The Problem](01-the-problem.md#terms-and-conventions). On the first system the two variants of a comparison were called in one process on one GPU.
 
 ## Load Balancing
 
-The four ideas of this group met one fact: a [pass](glossary.md#kernel-objects) costs more with every workgroup at work than in the [tail](glossary.md#schedule) ([chapter 4](04-where-the-time-goes.md) has the microseconds). Three of the four were stopped by a replay and never built.
+The four ideas in this group all ran into the fact that a [pass](glossary.md#kernel-objects) costs more when every workgroup is at work than it does in the [tail](glossary.md#schedule). The costs in microseconds are given in [4. Where the Time Goes](04-where-the-time-goes.md). Three of the four ideas were stopped by a replay, and we never built them.
 
 ### Helping Late Workgroups
 
-At decode the last workgroup ends its work 4 to 9 % of the call after the mean. A workgroup that is done could run the remaining down passes of a late one on its [XCD](glossary.md#layer-and-device). Perfect help gives 0.945 to 0.972 by compute-unit time; a replay gives 0.994 to 0.998 (both computed, timestamps of A and B). In-kernel timestamps of system B show why: a down pass costs 1.5 to 1.7 times as much with every workgroup at work as in the empty tail, so helpers take back what the late workgroups gain. Only one point pays in the replay, 576 tokens of real prefill routing: 0.946.
+At decode the last workgroup ends its work 4 to 9 % of the call's time later than the mean. The idea was to let a workgroup that has finished run the remaining down passes of a late workgroup on the same [XCD](glossary.md#layer-and-device). We computed two ratios from the timestamps of systems A and B. Perfect help gives 0.945 to 0.972, counted in compute-unit time, whereas a replay gives 0.994 to 0.998. The in-kernel timestamps of system B show that a down pass costs 1.5 to 1.7 times as much with every workgroup at work as it does in the empty tail, so the helpers take back what the late workgroups gain. In the replay the idea pays off at one point only, 576 tokens of real prefill routing, where the ratio is 0.946.
 
 ### Splitting the Heaviest Tiles
 
-At 576 tokens of real routing 15 to 67 of the 256 workgroups own nothing while the [tiles](glossary.md#kernel-objects) with four real row blocks end last. Two workgroups on each of the heaviest tiles would return 8.7 % if a pass cost the same at any load; the replay of system B's timestamps says 0.995 (both computed). In the launches of both systems at 512 to 768 tokens every whole tile runs 1.13 to 1.23 times as long with all 256 at work, so the tail moves to the next class of tile.
+At 576 tokens of real routing, 15 to 67 of the 256 workgroups own nothing, while the [tiles](glossary.md#kernel-objects) with four real row blocks end last. The idea was to give each of the heaviest tiles two workgroups. This would save 8.7 % if a pass cost the same at any load, but the replay of the timestamps of system B gives a ratio of 0.995. Both of these numbers are computed. In the launches of both systems at 512 to 768 tokens, every whole tile runs 1.13 to 1.23 times as long when all 256 workgroups are at work, so the tiles of the next heaviest class become the last to end.
 
 ### A 32-Neuron Unit
 
-At 16-token decode a tile of 32 [units](glossary.md#kernel-objects) is cut 10 + 11 + 11, and the workgroups with 11 end last. We had put the gain of a half-size unit at 11 µs, 3.6 % of the call. The replay of system B's timestamps says 0.9986 before any cost and 0.9998 to 1.0046 after (all three computed). The cause is arithmetic: 64 half-units in three slices are 21 + 21 + 22, so the largest share is still 11 units. No unit size returns more than 0.9 %.
+At 16-token decode a tile of 32 [units](glossary.md#kernel-objects) is cut into slices of 10, 11 and 11 units. The workgroups that own 11 units end last. We had estimated that a unit of half the size would gain 11 µs, which is 3.6 % of the call. The replay of the timestamps of system B gives a ratio of 0.9986 before any cost is charged and 0.9998 to 1.0046 afterwards, all three of which are computed. The reason is that a tile of 64 half-size units is cut into three slices of 21, 21 and 22, so the largest share is still 11 units. We also computed that no unit size gains more than 0.9 %.
 
 ### Pooled Reduction
 
-We built this one: a [reducer](glossary.md#kernel-objects) with nothing ready in its own share sums ready chunks of another. Stored timestamps put it at 0.94 to 0.95 at 1,536 and 3,072 tokens of real routing (computed); five runs on both systems measured 0.984 to 0.995, with unchanged output bits. After the last end of work 162 to 228 of the 256 reducers were still busy with their own shares. The code stayed on its branch.
+Pooled reduction is the one idea of this group that we built. A [reducer](glossary.md#kernel-objects) that has nothing ready in its own share sums the chunks that are ready in the share of another reducer. From stored timestamps at 1,536 and 3,072 tokens of real routing, we computed a bound of 0.94 to 0.95 for the ratio. Five runs on both systems measured 0.984 to 0.995, with unchanged output bits. We also found that 162 to 228 of the 256 reducers were still busy with their own shares after the last workgroup had ended its work. We did not merge this code into the kernel.
 
 ## Grid Size
 
 ### The Baseline's Grids
 
-Stream-K reads a grid equal to the tile count as the data-parallel kernel. So at the baseline's own grids, 2,560 to 35,840 workgroups where we launch 256, we expected the baseline's time. Every grid computed a correct y in 624 checked calls, and took 1.61 to 5.14 times the baseline's time on system B, with two points run again on A. At 4,096 tokens with balanced routing, in which every expert gets exactly 128 rows (synthetic, and the best case for an equal cut), the call with 35,840 workgroups took 13,996 µs, against 2,724 µs for the baseline and 2,233 µs at the kernel's own grid. In Figure 7.1 no dot lies below the one at the kernel's own grid.
+In Stream-K, a grid with as many workgroups as there are tiles gives the data-parallel kernel. We therefore expected that Z-MoE at the baseline's own grids would take the baseline's time. Those grids are 2,560 to 35,840 workgroups, where we launch 256. Every grid computed a correct y in 624 checked calls. At the baseline's grids, however, the call took 1.61 to 5.14 times the baseline's time on system B, and we ran two of the points again on system A.
+
+One example is the call of 4,096 tokens with balanced routing, in which every expert receives exactly 128 rows. With 35,840 workgroups this call took 13,996 µs on system B. The baseline took 2,724 µs, and the call at the kernel's own grid took 2,233 µs. Figure 7.1 shows the time at every grid, and no dot lies below the one at the kernel's own grid.
 
 <p align="center">
-  <img src="fig/grid-sweep.png" width="720" alt="Eight small panels, one per workload point: the time of a call as a multiple of its time at the kernel's own grid of 256, on an axis that doubles from 1 to 8, against the workgroups launched, 256 to 35,840. Each panel has two dots at 256, the kernel's own grid and a grid forced to that number, and no dot lies below the one at the kernel's own grid. An orange line marks the baseline's time and two orange stems mark its grids.">
+  <img src="fig/grid-sweep.png" width="720" alt="Eight small panels, one for each workload point. Each panel plots the time of a call as a multiple of its time at the kernel's own grid of 256, on an axis that doubles from 1 to 8. The horizontal axis is the number of workgroups launched, from 256 to 35,840. Each panel has two blue marks at 256, one for the kernel's own grid and one for a grid forced to that number, and no blue mark lies below the one at the kernel's own grid. An orange line marks the baseline's time, and two orange stems mark its grids. A key under the panels names the three kinds of mark.">
   <br>
-  <sub><b>Figure 7.1.</b> A finer grid only costs: at all eight workload points every grid above the kernel's own 256 is slower, and at the baseline's grids the call takes 1.61 to 5.14 times the baseline's time (held, system B). Drawn by <a href="anim/grid_sweep.py"><code>docs/anim/grid_sweep.py</code></a>.</sub>
+  <sub><b>Figure 7.1.</b> Time of a call relative to its time at the kernel's own grid, against the number of workgroups launched, at eight workload points (held timing, system B). Every grid above the kernel's own 256 is slower at every point, and at the baseline's grids the call takes 1.61 to 5.14 times the baseline's time. Drawn by <a href="anim/grid_sweep.py"><code>docs/anim/grid_sweep.py</code></a>.</sub>
 </p>
 
-A unit cuts the reduction dimension of the down projection, so every extra [piece](glossary.md#kernel-objects) of a tile is one more full-width fp32 [slab](glossary.md#kernel-objects) to store and to sum: at 4,096 balanced tokens the slabs grow from 0.88 to 28.0 GiB per call (computed). The baseline's workgroups cut outputs and add atomically, so its fine grid moves no extra data. Matching it takes atomics, or units that cut outputs: another algorithm. In the code: the grid is the `grid` argument of a call, `g` in the kernel's own op `ZMoeOp`.
+A unit cuts the reduction dimension of the down projection, so every additional [piece](glossary.md#kernel-objects) of a tile is one more full-width fp32 [slab](glossary.md#kernel-objects) that has to be stored and summed. We computed that at 4,096 balanced tokens the slabs grow from 0.88 to 28.0 GiB per call. The workgroups of the baseline cut the outputs and add atomically, so its fine grid moves no extra data. To match it, Z-MoE would need atomics or units that cut the outputs, which would be another algorithm. In the code the grid is the `grid` argument of a call, and it is `g` in the kernel's own op `ZMoeOp`.
 
 ## Cost Models for the Cut
 
-The cut in the kernel today weights tiles by cost and snaps to tile boundaries ([chapter 2](02-the-idea.md)). The first weighted cut, on day 2, had no snap. On the first system it took 1,458.7 µs where the equal cut took 1,282.7 µs at 1,024 tokens of uniform routing, because it split tiles that the equal cut leaves whole. Fits of busy time per workgroup explained most of its variance, so two finer models followed.
+The cut in the current kernel weights the tiles by their cost and snaps to tile boundaries, as described in [2. The Idea](02-the-idea.md). The first weighted cut, on day 2, did not snap. At 1,024 tokens of uniform routing on the first system it took 1,458.7 µs where the equal cut took 1,282.7 µs, because it split tiles that the equal cut leaves whole. Fits of the busy time per workgroup explained most of its variance, so we went on to two finer models.
 
 ### Per-XCD Weights
 
-At 4,096 balanced tokens busy time spread 6.5 to 11.7 % across workgroups on three GPUs of the first system. A cut that weights the share of every workgroup by a factor for its XCD, taken from the busy times of the launch before, brought the spread to 4.1 to 5.6 %, never to the 3 % we wanted, and the call to 1.012 to 1.039. Every bent cut is a [seam](glossary.md#schedule). In the code: the fields `bal_on`, `bal_fb` and `bal_col`.
+At 4,096 balanced tokens the busy time had a spread of 6.5 to 11.7 % across the workgroups on three GPUs of the first system. We tried a cut that weights the share of every workgroup by a factor for its XCD, which is taken from the busy times of the previous launch. The weighted cut brought the spread down to 4.1 to 5.6 %, but never to the 3 % that we wanted. The call itself became slower, at a ratio of 1.012 to 1.039. Every cut that the weights bend is a [seam](glossary.md#schedule). In the code the fields of this cut are `bal_on`, `bal_fb` and `bal_col`.
 
 ### Two-Resource Cost Line and Exact Cut
 
-A cost line of max(matrix time, time to stream its bytes) fitted stored busy times worse than the model in use: the residual rose 2.1 to 3.9 times at prefill (computed). A cut by exact charge did balance: busy max / mean fell from between 1.19 and 1.27 to between 1.08 and 1.15. The call paid 46 to 58 µs more plan time and read 0.960 to 0.972 at 3,072 tokens of real routing, one of the two points we had named. At the other, 1,536 tokens, holds on both systems are [not counted](glossary.md#measurement), and we report no ratio. A cheaper walk gave 0.990 to 0.991 at 3,072. The model's residual is 2 to 3 % by system and by draw, and it prices a seam too low: under the cheaper walk mean busy time rose 1.2 to 6.7 % where the model said 0.7 to 1.3 %. Neither is in the published kernel.
+We fitted a cost line of max(matrix time, time to stream its bytes) to stored busy times, and the fit was worse than that of the model in use. At prefill we computed a residual that was 2.1 to 3.9 times as large.
+
+A cut by exact charge, on the other hand, did improve the balance. Without it the maximum busy time was between 1.19 and 1.27 times the mean, and with it between 1.08 and 1.15. The call paid 46 to 58 µs more plan time for this. At 3,072 tokens of real routing, one of the two points that we had named in advance, the ratio was 0.960 to 0.972. At the other point, 1,536 tokens, the holds on both systems are [not counted](glossary.md#measurement), and we report no ratio. A second version, whose plan cost less time, gave 0.990 to 0.991 at 3,072 tokens. The residual of the model is 2 to 3 %, depending on the system and on the draw. The model also prices a seam too low, since with this second version the mean busy time rose by 1.2 to 6.7 % where the model had predicted a rise of 0.7 to 1.3 %. Neither the cost line nor the exact cut is in the published kernel.
 
 ## Number Formats
 
 ### Native 4-Bit Matrix Instructions
 
-On the first system the scaled matrix instruction takes 4-bit weight codes as they are, with fp8 activations, at about twice the rate of the bf16 instruction the kernel uses. The prototype was correct for its quantization and slower: 107.9 against 90.1 µs at 1 token, 1,185.6 against 1,093.2 at 1,024 balanced. With every matrix instruction removed, a 2,048-token balanced launch went from 1,388.7 to 1,272.2 µs: arithmetic was 8 % of it, and that is all a faster instruction can win. The output also leaves 83 % of its elements outside our tolerance.
+On the first system the scaled matrix instruction, which takes 4-bit weight codes as they are together with fp8 activations, runs at about twice the rate of the bf16 instruction that the kernel uses. A prototype with this instruction was correct for its quantization, but it was slower. At 1 token it took 107.9 µs against 90.1 µs. At 1,024 balanced tokens it took 1,185.6 µs against 1,093.2 µs. When we removed every matrix instruction, a 2,048-token balanced launch went from 1,388.7 to 1,272.2 µs. Arithmetic was therefore 8 % of the launch, which is the most that a faster instruction can gain. The output of the prototype also leaves 83 % of its elements outside our tolerance.
 
 ### Two fp8 Terms per Activation
 
-Two fp8 terms per bf16 activation keep the native instruction and the tolerance: host arithmetic finds 0 elements outside it. They also spend the gain: on system B two scaled instructions, one per term, take as long as the four bf16 instructions they replace, so a gain would take a native instruction more than twice as fast. It never entered the kernel.
+If each bf16 activation is split into two fp8 terms, the native instruction can still be used and the tolerance is met, since host arithmetic finds 0 elements outside it. The scheme is no faster, however, because on system B the two scaled instructions, one per term, take as long as the four bf16 instructions that they replace. A gain would therefore need a native instruction that is more than twice as fast. This scheme never entered the kernel.
 
 ### Half-Precision Partial Outputs
 
-A slab in f16 is half the bytes of fp32. In one run on system B it took 0.934 of the default's time at 4,096 balanced tokens, ahead of the q15 format's 0.950. It fails 100 of the 350 rows of the correctness matrix, and its elements outside the tolerance are not rounding ties: each partial output is rounded to 11 significant bits, and an output element sums at least 8 of them. In the code: the field `slab_f16`.
+A slab in f16 has half the bytes of a slab in fp32. In one run on system B the build with f16 slabs took 0.934 of the default's time at 4,096 balanced tokens, ahead of the [q15](glossary.md#kernel-objects) format at 0.950. However, the f16 build fails 100 of the 350 rows of the correctness matrix. Its elements outside the tolerance are not rounding ties, because each partial output is rounded to 11 significant bits and an output element sums at least 8 of them. The field for this format is `slab_f16`.
 
 ### q15 without Channel Exponents
 
-q15 stores the 8 output channels of a slot (four adjacent columns in each of two neighboring 16-column blocks) in 16 bits each with one shared exponent, and it passed the correctness matrix on synthetic weights. A probe with one scaled channel showed the loss first: with a channel 16 times its slot neighbors or more, the format puts elements outside the tolerance that the default keeps inside. Then we sampled the public DeepSeek-V3 checkpoint ([results/real_weights.csv](../results/real_weights.csv)). In 2 of the 12 sampled experts of the last layer the widest slots hold channel norms 22.0 and 29.0 times apart; in the other sampled layers a slot stays within 4.45 ([chapter 6](06-experiments.md#tolerance-of-the-fast-variant) has the sample and the counts). The fast variant now adds one power-of-two exponent per expert and channel. In the code: `slab_cs` adds the exponents, and `slab_q15` alone is the format without them.
+The q15 format stores the 8 output channels of a slot in 16 bits each, with one exponent that they share. A slot is four adjacent columns in each of two neighboring 16-column blocks. The format passed the correctness matrix on synthetic weights. A probe with one scaled channel was the first to show where it fails. When one channel is at least 16 times as large as its neighbors in the slot, the format puts elements outside the tolerance that the default build keeps inside it.
+
+We then sampled the public DeepSeek-V3 checkpoint ([results/real_weights.csv](../results/real_weights.csv)). In 2 of the 12 sampled experts of the last layer, the widest slots hold channel norms that are 22.0 and 29.0 times apart. In the other sampled layers the channel norms of a slot stay within a factor of 4.45. The sample and the counts are given in [6. Experiments](06-experiments.md#tolerance-of-the-fast-variant). The fast variant now adds one power-of-two exponent per expert and channel. In the code `slab_cs` adds the exponents, and `slab_q15` alone is the format without them.
 
 ## Techniques Borrowed from the Baseline
 
-The baseline at its best configuration wins where it wins for three reasons ([chapter 8](08-lessons-learned.md)). Its fine granule is the grid above; we tried the other two directly.
+Where the baseline at its best configuration wins, it does so for three reasons, which are listed in [8. Lessons Learned](08-lessons-learned.md). One of them is its fine granule, which the grid experiment above covers. We tried the other two directly.
 
 ### Cacheable Weight Loads
 
-An XCD's cache serves the baseline repeated expert weights. On the first system Z-MoE with cacheable loads took 1.014 to 1.12 of its own time on rotated inputs: a workgroup that sweeps a whole tile reads each weight byte once. The reuse came back another way: tiles of one expert that sweep in step share one weight stream ([chapter 4](04-where-the-time-goes.md)).
+The baseline gets repeated expert weights from the cache of an XCD, so we tried cacheable weight loads in Z-MoE. On the first system, Z-MoE with cacheable loads took 1.014 to 1.12 of its own time on rotated inputs, because a workgroup that sweeps a whole tile reads each weight byte once. The current kernel reuses the weights in a different way, through tiles of one expert that sweep in step and share one weight stream, as described in [4. Where the Time Goes](04-where-the-time-goes.md).
 
 ### Taller Tiles
 
-A tile that holds all rows of an expert streams no weight twice. Tiles of 256 rows took 1.55 to 1.75 times the baseline's time at 1,024 to 4,096 tokens on the first system. One height above the rule's read 0.967 to 1.000 at 640 to 1,024 tokens of real routing and was slower at 128 to 512 tokens and on uniform routing. At 512 tokens of real routing every tile of the taller build gets one workgroup, and 34 to 81 of the 256 workgroups own nothing. On uniform routing plan and bytes are the same, and the taller build is the slower one: its down phase is 14 passes where the shorter build has 8. In the code: `ZMoeOp` takes the height as `bm`.
+A tile that holds all the rows of an expert streams no weight twice. On the first system we tried tiles of 256 rows at 1,024 to 4,096 tokens. They took 1.55 to 1.75 times the baseline's time.
+
+We also tried the tile height one step above the one that the kernel's op picks. At 640 to 1,024 tokens of real routing this build gave ratios of 0.967 to 1.000. It was slower at 128 to 512 tokens and on uniform routing. At 512 tokens of real routing every tile of the taller build gets one workgroup, and 34 to 81 of the 256 workgroups own nothing. On uniform routing the plan and the bytes are the same in both builds, and the taller build is slower because its down phase has 14 passes where the shorter build has 8. `ZMoeOp` takes the tile height as the argument `bm`.
 
 ### Two Wavefronts per SIMD
 
-A second wavefront on a SIMD could fill the gaps the first leaves in the [matrix unit](glossary.md#layer-and-device). Two measurements of day 5 said it adds nothing. The baseline with its two to four wavefronts kept the matrix unit as busy as our first kernel did, 56 %, and one stream reached 90 % in the gate and up sweep once every other instruction sat in the shadow of a matrix instruction. A grid of 512 later took 1.02 to 1.22 times the time at the kernel's own grid on system B.
+A second wavefront on a SIMD could fill the gaps that the first one leaves in the [matrix unit](glossary.md#layer-and-device). Two measurements on day 5 showed that it adds nothing. In the first, the baseline with its two to four wavefronts kept the matrix unit as busy as our first kernel did, at 56 %. In the second, one stream reached 90 % in the gate and up sweep once all of its other instructions sat in the shadow of a matrix instruction. Later, on system B, a grid of 512 took 1.02 to 1.22 times the time at the kernel's own grid.
 
 ## Layout of Partial Outputs
 
 ### Slabs in 64-Byte Blocks
 
-A slab store in the first layout was 16 pieces of 64 bytes, each half of a 128-byte line, and the trace shows it stalled 382 ticks at issue. Blocks of 64 bytes make every store one contiguous KiB, and the call took 1.025 to 1.030 at 4,096 balanced tokens on the first system. The stores now moved whole lines and the reducers read half lines: in the trace the reducers' loop took 2.27 times the ticks per iteration. Row records of 128 bytes keep both sides on whole lines, took 0.975 to 0.979 and are the default. In the code: the losing layout is `slab_blk=("sl",)`.
+In the first layout a slab store consisted of 16 parts of 64 bytes, each of which was half of a 128-byte line. The trace shows that such a store stalled for 382 ticks when it was issued. Blocks of 64 bytes make every store one contiguous KiB. On the first system, however, the call then took 1.025 to 1.030 times as long at 4,096 balanced tokens. The stores now moved whole lines while the reducers read half lines, and in the trace the loop of the reducers took 2.27 times as many ticks per iteration. Row records of 128 bytes, which keep both sides on whole lines, gave a ratio of 0.975 to 0.979 and are the default. In the code the layout that lost is `slab_blk=("sl",)`.
 
 ### Storing h Instead of Partial Outputs
 
-If h crossed memory in place of slabs, y would have one writer per token and column block: no slab, no reduction. We built it as a second kernel, correct and without atomics. It took 1.21 to 1.55 times the main kernel's time at 1 to 16 tokens of decode on the first system. The one writer of a token's output sweeps all 8 experts of the token: 128 steps of about 0.5 µs at 1 token, against 18 µs for the split down projection plus 6.4 µs of flag wait and reduction. We know no shape that brings it back, and the second kernel is not published.
+If h were written to memory and read back in place of the slabs, y would have one writer per token and column block, so there would be no slab and no reduction. We built this as a second kernel, which is correct and uses no atomics. On the first system it took 1.21 to 1.55 times the main kernel's time at 1 to 16 tokens of decode. The one writer of a token's output has to sweep all 8 experts of the token. At 1 token this was 128 steps of about 0.5 µs each. For the same call, the split down projection of the main kernel took 18 µs, and its flag wait and reduction added 6.4 µs. We know of no shape that would bring this design back, and the second kernel is not published.
 
 ## Smaller Experiments
 
-| Idea | What stopped it |
+| Idea | Result |
 |---|---|
-| A pass boundary without a gap at decode | Closed in full it shortens a wavefront 1.3 to 1.5 %, under our 2 % line (computed, B) |
-| A deeper load ring in every narrow pass (`nla=True`) | 1.002 to 1.015 at 2 to 64 tokens of decode, where it only moves busy time from one workgroup to another. Only 1-token decode gained; that part is in the default and reads 0.957 to 0.959 on both systems |
-| One chain for pieces of 8 units (`dpu=8`) | 0.968 to 0.983 at 5 and 8 tokens, but 1-token decode, which never runs it, slows 0.4 to 1.0 %; we do not know why a longer kernel slows those calls |
-| Row records of 256 bytes (`slab_blk=("sl64",)`) | 1.017 at 4,096 balanced tokens (first system) |
-| The h scratch in blocks along K (`slab_blk=("hk",)`) | Its stores fell from 69 to 29 ticks and the call did not move (trace and timing, first system) |
+| A pass boundary without a gap at decode | Closing the gap completely would shorten a wavefront by 1.3 to 1.5 %, which is below our threshold of 2 %. This number is computed for system B. |
+| A deeper load ring in every narrow pass | The ratio was 1.002 to 1.015 at 2 to 64 tokens of decode, where the deeper ring only moves busy time from one workgroup to another. Only 1-token decode gained. That part is in the default build, with a ratio of 0.957 to 0.959 on both systems. |
+| One chain for pieces of 8 units | The ratio was 0.968 to 0.983 at 5 and 8 tokens, but 1-token decode, which never runs this chain, became 0.4 to 1.0 % slower. We do not know why a longer kernel slows those calls. |
+| Row records of 256 bytes | The ratio was 1.017 at 4,096 balanced tokens on the first system. |
+| The h scratch in blocks along K | In the trace its stores went from 69 to 29 ticks, and the time of the call did not change. Both were measured on the first system. |
 
 ## See Also
 
-- [8. What eight days taught us](08-lessons-learned.md): the measurements that changed what we believed.
-- [4. Where the time goes](04-where-the-time-goes.md): the shared memory stream behind the first group.
+- [8. Lessons Learned](08-lessons-learned.md) describes the measurements that changed what we believed.
+- [4. Where the Time Goes](04-where-the-time-goes.md) describes the shared memory stream that the first group of ideas ran into.
 
 ---
 <p align="right"><a href="06-experiments.md">&larr; previous</a> &nbsp;|&nbsp; <a href="README.md">Contents</a> &nbsp;|&nbsp; <a href="08-lessons-learned.md">next &rarr;</a></p>

@@ -19,17 +19,17 @@ from engine import Canvas, quantize  # noqa: E402
 
 CSV = os.path.join(style.HERE, "..", "..", "results", "trace_calibration.csv")
 STREAMS = [  # (stream in the file, its two lines in the frame)
-    ("calibration_k1_matrix_instructions_only", "K1", "matrix instructions only"),
-    ("calibration_k2_sweep_mix_operands_hot", "K2", "the sweeps' mix, operands hot"),
-    ("calibration_k3_sweep_mix_weight_stream", "K3", "the same mix, weight stream"),
-    ("zmoe_sweeps", "Z-MoE", "sweeps, 4,096 balanced tokens"),
+    ("calibration_k1_matrix_instructions_only", "calibration kernel K1", "matrix instructions only"),
+    ("calibration_k2_sweep_mix_operands_hot", "calibration kernel K2", "sweep mix with hot operands"),
+    ("calibration_k3_sweep_mix_weight_stream", "calibration kernel K3", "same mix with weight stream"),
+    ("zmoe_sweeps", "Z-MoE's sweeps", "4,096 balanced tokens"),
 ]
 SERIES = [("busy", "work", "matrix unit busy"), ("stall", "neutral", "drawn as STALL")]
-TITLE = "What a trace draws, and what the matrix unit does"
+TITLE = "Matrix-unit busy share and STALL share in thread traces"
 AXIS = "% of the wavefronts' ticks"
 TICKS = [0, 25, 50, 75, 100]
-CAPTION = "Nothing but matrix instructions: {busy} % busy, drawn {stall} % STALL."
-PROVENANCE = "Thread traces of one recipe, system B, measured. Three calibration kernels. A traced launch is not a timing."
+PROVENANCE = ("All shares were measured in thread traces taken with the same recipe on system B. "
+              "A traced launch is not a timing.")
 
 
 def pct(v):
@@ -43,8 +43,7 @@ def data():
         r = rows[stream]
         out.append({"stream": stream, "name": name, "what": what,
                     "busy": float(r["matrix_unit_busy_pct_of_wavefront_lifetime"]), "stall": float(r["stall_pct"])})
-    k1 = out[0]
-    return {"rows": out, "caption": CAPTION.format(busy=pct(k1["busy"]), stall=pct(k1["stall"]))}
+    return {"rows": out}
 
 
 def numbers(s):
@@ -71,9 +70,8 @@ def check(d):
     assert k1["stall_pct"] == max(r["stall_pct"] for r in (k1, k2, k3, z)), "K1 is drawn with the most STALL"
     assert k1["matrix_unit_busy_pct_of_wavefront_lifetime"] > 99 and k1["stall_with_matrix_unit_idle_pct"] == 0
     assert z["stall_pct"] < min(k2["stall_pct"], k3["stall_pct"]), "the sweeps show no more STALL than their mix"
-    want = f"Nothing but matrix instructions: {k1['matrix_unit_busy_pct_of_wavefront_lifetime']:.2f} % busy, drawn {k1['stall_pct']:.2f} % STALL."
-    assert d["caption"] == want, (d["caption"], want)
-    assert len(d["caption"]) <= style.CAPTION_MAX
+    want = (f"{k1['matrix_unit_busy_pct_of_wavefront_lifetime']:.2f}", f"{k1['stall_pct']:.2f}")
+    assert (pct(d["rows"][0]["busy"]), pct(d["rows"][0]["stall"])) == want, (d["rows"][0], want, "the two bars of K1")
     return allowed
 
 
@@ -82,7 +80,7 @@ M = style.MARGIN
 X0, PX_PCT = 232, 4.1  # the bars start here; shown px per percent
 BAR_H, PITCH, GROUP = 22, 25, 64  # a bar, bar to bar, kernel to kernel
 Y0 = 60
-H = Y0 + GROUP * len(STREAMS) - (GROUP - PITCH - BAR_H) + 8 + 18 + 32 + 44
+H = Y0 + GROUP * len(STREAMS) - (GROUP - PITCH - BAR_H) + 8 + 18 + 32 + 22
 
 
 class Recording(Canvas):
@@ -104,6 +102,7 @@ def draw(d):
     c.vrule(X0 + PX_PCT * 100, Y0 - 4, ya - Y0 + 4, "hairline")
     for i, e in enumerate(d["rows"]):
         y = Y0 + GROUP * i
+        assert M + c.text_width(e["name"], "label", "medium") <= X0 - 8, (e["name"], "the row's first line runs into its bars")
         c.text(M, y + BAR_H / 2 - 1, e["name"], "label", "medium", "ink", "lm")
         assert M + c.text_width(e["what"]) <= X0 - 8, (e["what"], "the row's second line runs into its bars")
         c.text(M, y + PITCH + BAR_H / 2 - 1, e["what"], "label", "regular", "ink 2", "lm")
@@ -118,7 +117,6 @@ def draw(d):
         c.vrule(X0 + PX_PCT * t, ya, 5)
         c.text(X0 + PX_PCT * t, ya + 18, str(t), "label", "regular", "ink 2", "ms")
     c.text(M, ya + 18, AXIS, "label", "regular", "ink 2", "ls")
-    c.text(M, H - 44, d["caption"], "caption", "medium")
     assert c.text_width(PROVENANCE, "provenance") <= style.WIDTH - 2 * M, "the provenance line is too long"
     c.text(M, H - 22, PROVENANCE, "provenance", "regular", "ink 2")
     return c

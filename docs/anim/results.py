@@ -20,18 +20,19 @@ RESULTS = os.path.join(style.HERE, "..", "..", "results")
 sys.path.insert(0, RESULTS)
 import summarize  # noqa: E402  the rule for win, tie and loss; a row that is not counted has no ratio
 
-TITLE = "Z-MoE's time over the baseline's at the 25 standard points"
+TITLE = "Time relative to the baseline at the 25 standard points"
 COUNTS = {
-    "default": "default build: 15 wins, 1 tie, 7 losses of 23 on system A; 14, 2, 6 of 22 on system B",
-    "fast": "fast variant: 17 wins, 1 tie, 7 losses of 25 on system A; 17, 1, 6 of 24 on system B",
+    "default": "default build (15 wins, 1 tie, 7 losses of 23 on system A; 14, 2, 6 of 22 on system B)",
+    "fast": "fast variant (17 wins, 1 tie, 7 losses of 25 on system A; 17, 1, 6 of 24 on system B)",
 }
-CAPTION = "Left of 1.00 is faster. The losses are calls of 16 to 1,024 tokens."
-PROVENANCE = "Systems A and B, measured: held timing by mean, every arm of a point in one run."
+AXIS = "time / baseline's time"
+PROVENANCE = ("Measured by held timing on systems A and B. All kernels of a point are held in one run, "
+              "and the ratios compare mean times.")
 NC = "n.c."  # a ratio that is not counted: no mark, and these letters at the right end of its line
-KEY = [("dot", "work", "system A, upper line"), ("diamond", "work", "system B, lower line"),
-       ("dot", "neutral", "a tie, inside the band"), (NC, "ink 2", "not counted")]
+KEY = [("dot", "work", "system A (upper line)"), ("diamond", "work", "system B (lower line)"),
+       ("dot", "neutral", "tie (inside the gray band)"), (NC, "ink 2", "not counted")]
 NC_LINES = [("m1536real", "A"), ("m1536real", "B"), ("m4096real", "A"), ("m4096real", "B"), ("m1024bal", "B")]
-NOTE = ["below 27 tokens the fast variant", "runs the default build: one mark"]
+NOTE = ["Below 27 tokens the fast variant runs", "the default build, so a line has one mark."]
 GROUPS = {"real_prefill": "real prefill", "real_decode": "real decode", "uniform": "uniform", "balanced": "balanced"}
 SAME_BUILD_BELOW = 27  # tokens: results/README.md, the note on table_of_record.csv
 LO, HI, TICKS = 0.75, 1.15, [0.75, 0.80, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15]
@@ -101,16 +102,15 @@ def check(d):
     for variant, name in (("default", "default build"), ("fast", "fast variant")):
         (w, t, n), (w2, t2, n2) = counts(d, "A", variant), counts(d, "B", variant)
         same(f"counts, {variant}", COUNTS[variant],
-             f"{name}: {w} wins, {t} tie, {n} losses of {w + t + n} on system A; {w2}, {t2}, {n2} of {w2 + t2 + n2} on system B")
+             f"{name} ({w} wins, {t} tie, {n} losses of {w + t + n} on system A; {w2}, {t2}, {n2} of {w2 + t2 + n2} on system B)")
     lost = sorted({c["tokens"] for c in cells.values() if c["class"] == "loss"})
-    same("caption", CAPTION, f"Left of 1.00 is faster. The losses are calls of {lost[0]} to {lost[-1]:,} tokens.")
-    same("title", TITLE, f"Z-MoE's time over the baseline's at the {len(pts)} standard points")
+    same("tokens of the losses, least and most", (16, 1024), (lost[0], lost[-1]))
+    same("title", TITLE, f"Time relative to the baseline at the {len(pts)} standard points")
     small = [k for k, c in cells.items() if k[2] == "fast" and c["tokens"] < SAME_BUILD_BELOW
              and abs(c["ratio"] - cells[k[0], k[1], "default"]["ratio"]) > 0.0025]  # 3 px of the axis
     same("points below 27 tokens where fast is more than 0.0025 from default", small, [])
     allowed = {float(v) for v in TICKS} | {float(t) for _, _, t in pts} | {25, SAME_BUILD_BELOW, 3}
     allowed |= {float(v) for s in COUNTS.values() for v in re.findall(r"\d+", s)}
-    allowed |= {float(lost[0]), float(lost[-1])}
     return allowed
 
 
@@ -192,7 +192,8 @@ def chart(c, d, ys, top, bottom, band=BAND, groups=GROUPS):
     for v in TICKS:
         c.vrule(rx(v), bottom + 6, 5)
         c.text(rx(v), bottom + 24, f"{v:.2f}", "label", "regular", "ink" if v == 1 else "ink 2", "ms")
-    c.text(M, bottom + 24, "x of the baseline's time", "label", "regular", "ink 2", "ls")
+    assert M + c.text_width(AXIS) + 8 <= rx(TICKS[0]) - c.text_width(f"{TICKS[0]:.2f}") / 2, "the axis label runs into the first tick"
+    c.text(M, bottom + 24, AXIS, "label", "regular", "ink 2", "ls")
 
 
 def cell_marks(c, d, point, system, y, fast=True, letters_y=None):
@@ -215,7 +216,7 @@ def cell_marks(c, d, point, system, y, fast=True, letters_y=None):
 def draw(d, allowed):
     top = TOP
     ys, bottom = rows_y(d, top)
-    height = bottom + 24 + 30 + 44
+    height = bottom + 24 + 30 + 22
     Checked.allowed = allowed
     c = Checked(height)
     c.text(M, 34, TITLE, "title", "semibold")
@@ -238,9 +239,9 @@ def draw(d, allowed):
         for system, side in (("A", -1), ("B", 1)):
             cell_marks(c, d, p, system, ys[p] + side * SUB, letters_y=ys[p] + side * NC_SUB)
     for line, p in zip(NOTE, ("m16dec", "m64dec")):
+        assert rx(LO) + 8 + c.text_width(line) <= rx(1 - BAND) - 8, "the note runs into the band"
         c.text(rx(LO) + 8, ys[p] - 1, line, "label", "regular", "ink 2", "lm")
-    assert len(CAPTION) <= style.CAPTION_MAX, len(CAPTION)
-    c.text(M, height - 44, CAPTION, "caption", "medium")
+    assert c.text_width(PROVENANCE, "provenance") <= style.WIDTH - 2 * M, "the provenance line is too long"
     c.text(M, height - 22, PROVENANCE, "provenance", "regular", "ink 2")
     return c
 

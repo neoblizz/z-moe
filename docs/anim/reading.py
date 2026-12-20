@@ -18,14 +18,15 @@ import results as R  # noqa: E402
 from engine import Timeline, ease, lerp  # noqa: E402
 
 SYSTEM, VARIANT, POINT = "A", "default", "showcase"  # 4,096 balanced tokens: the last row of balanced
-TITLE = "How to read the results"
-PROVENANCE = "System A, default build, measured: held timing by mean, both arms of a point in one run."
+TITLE = "Time of the default build relative to the baseline on system A"
+PROVENANCE = ("Measured by held timing on system A. Both kernels of a point are held in one run, "
+              "and the ratios compare mean times.")
 CAPTIONS = [
-    "15 points faster, 1 tie, 7 slower of 23; two ratios are not counted.",
-    "One call shape, two times measured in the same run.",
-    "One dot: Z-MoE's time over the baseline's. Left of 1.00 is faster.",
-    "The same build against itself sets the band: inside it is a tie.",
-    "Every standard point is shown, wins and losses.",
+    "Z-MoE wins 15, ties 1 and loses 7 of 23. Two ratios are not counted.",
+    "At one workload point, both kernels are timed in the same run.",
+    "The ratio of the two times is one dot. Left of 1.00, Z-MoE is faster.",
+    "A build timed against itself sets the band. A dot inside it is a tie.",
+    "Every standard point is shown, whether Z-MoE wins or loses.",
     "A ratio marked n.c. is not counted.",
 ]
 OWN_GROUP = "balanced"  # the group of POINT: its rows are named in every frame
@@ -33,7 +34,7 @@ LANES = ["the baseline", "Z-MoE"]
 BARS_OF = "4,096 balanced tokens"
 TIMES = ["2,701 µs", "2,198 µs"]
 DIVISION = "2,198 / 2,701 = 0.814"
-ITSELF = ["against itself: 1.0001", "band: twice its distance", "from 1.00, at least 0.01"]
+ITSELF = ["1.0001 against itself", "The band reaches twice as", "far from 1.00 as this ratio,", "and at least 0.01."]
 NOT_COUNTED = ["m1536real", "m4096real"]  # the rows whose ratio is not counted: the letters n.c., no mark
 WORDS = {2: "two"}
 
@@ -56,7 +57,7 @@ def check(d):
     same("division", DIVISION, f"{c['mean']:,.0f} / {c['base']:,.0f} = {c['ratio']:.3f}")
     same("the mean over the baseline's, to 3 places", f"{c['mean'] / c['base']:.3f}", f"{c['ratio']:.3f}")
     same("against itself", ITSELF,
-         [f"against itself: {c['aa']:.4f}", "band: twice its distance", f"from 1.00, at least {R.BAND}"])
+         [f"{c['aa']:.4f} against itself", "The band reaches twice as", "far from 1.00 as this ratio,", f"and at least {R.BAND}."])
     same("the row's margin", c["margin"], max(R.BAND, 2 * abs(c["aa"] - 1)))
     same("margins of the drawn rows", {cell(d, p)["margin"] for p, _, _ in d["points"]}, {R.BAND})
     same("rows whose ratio is not counted", NOT_COUNTED,
@@ -66,7 +67,7 @@ def check(d):
     w, t, n = R.counts(d, SYSTEM, VARIANT)
     same("every row is a win, a tie, a loss or not counted", w + t + n + len(NOT_COUNTED), len(d["points"]))
     same("caption of frame 0", CAPTIONS[0],
-         f"{w} points faster, {t} tie, {n} slower of {w + t + n}; {WORDS[len(NOT_COUNTED)]} ratios are not counted.")
+         f"Z-MoE wins {w}, ties {t} and loses {n} of {w + t + n}. {WORDS[len(NOT_COUNTED)].capitalize()} ratios are not counted.")
     same("caption of the last frame", CAPTIONS[-1], f"A ratio marked {R.NC} is not counted.")
     for k, v in d["cells"].items():  # a tie is gray and inside the band; every other mark is outside it
         if k[1:] == (SYSTEM, VARIANT) and v["ratio"] is not None and (abs(v["ratio"] - 1) <= R.BAND) != (v["class"] == "tie"):
@@ -112,9 +113,11 @@ def frame(d, ys, bottom, caption, groups=(), bars=None, dot=False, division=Fals
     if itself:
         c.vrule(R.rx(me["aa"]) - 1, y1 - 8, 16, "ink", style.MARK)
         for i, line in enumerate(ITSELF):
+            assert R.rx(1 + R.BAND) + 10 + c.text_width(line) <= style.WIDTH - M, (line, "the note leaves the panel")
             c.text(R.rx(1 + R.BAND) + 10, y1 - 1 - 20 * (len(ITSELF) - 1 - i), line, "label", "regular", "ink" if i == 0 else "ink 2", "lm")
     assert len(caption) <= style.CAPTION_MAX, (len(caption), caption)
     c.text(M, c.h - 44, caption, "caption", "medium")
+    assert c.text_width(PROVENANCE, "provenance") <= style.WIDTH - 2 * M, "the provenance line is too long"
     c.text(M, c.h - 22, PROVENANCE, "provenance", "regular", "ink 2")
     return c
 

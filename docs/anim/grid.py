@@ -20,17 +20,17 @@ from zmoe.plan import plan_topk
 IDS, EXPERTS = line.IDS, line.EXPERTS  # one token and its eight experts, of 256
 GRIDS = [6, 8, 12, 256]
 
-TITLE = "The grid size is a number you pass"
+TITLE = "A work line of 256 units cut for g workgroups"
 PROVENANCE = ("One token and its eight experts, cut by the planner. "
-              "Every g gives a correct y; the last bits can differ from grid to grid.")
+              "Every g gives a correct y, but the last bits can differ between grids.")
 CAPTIONS = {
-    0: "The same line and the same division, for any number of workgroups g.",
-    6: "g = 6: four cuts fall inside a tile. Each is a seam and adds a slab.",
-    8: "g = 8: the cuts sit on the tile boundaries. Whole tiles, no seam.",
-    12: "g = 12: eight cuts fall inside a tile.",
-    256: "g = 256: one unit each. Every seam is one more slab to sum.",
+    0: "A square marks a seam, which is a cut that falls inside a tile.",
+    6: "At g = 6, four cuts fall inside tiles. Each is a seam and adds a slab.",
+    8: "At g = 8, the cuts fall on the tile boundaries and there is no seam.",
+    12: "At g = 12, eight cuts fall inside tiles.",
+    256: "At g = 256, each workgroup owns one unit, and the sum has 256 slabs.",
 }
-MOVING = "From {} to {}: the marks move, the units stay."
+MOVING = "From g = {} to g = {} the cut marks move and the units stay in place."
 WORDS = {0: "no", 4: "four", 8: "eight"}
 
 
@@ -86,7 +86,12 @@ def check(d):
         if g in WORDS or len(seams) in WORDS:
             word = WORDS[len(seams)]
             assert word in CAPTIONS[g] or word == "no" and "no seam" in CAPTIONS[g], (g, word, CAPTIONS[g])
+        if sizes == [1]:
+            assert f"owns one unit, and the sum has {slabs} slabs" in CAPTIONS[g], (g, slabs, CAPTIONS[g])
+        assert CAPTIONS[g].startswith(f"At g = {g}, "), (g, CAPTIONS[g])
     same("grids", sorted(k for k in CAPTIONS if k), GRIDS)
+    same("title", TITLE, f"A work line of {T} units cut for g workgroups")
+    assert f"its {WORDS[tiles]} experts" in PROVENANCE, PROVENANCE
     same("formula of a move", d["formula"], f"cut[w] = w * {T} // g")
     drawn, text = [], engine.Canvas.text
 

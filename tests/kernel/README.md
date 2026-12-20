@@ -1,11 +1,12 @@
 # Kernel Tests
 
-These are the tests the kernel was developed with: 45 files, 5,684 tests. They launch the kernel, so they need an
-AMD Instinct MI355X and FlyDSL (docs/05-using-it.md). The tests of the torch layer, which run on any machine, are one
-directory up.
+This directory contains the tests that the kernel was developed with. There are 5,684 tests in 45 files. They
+launch the kernel, so they need an AMD Instinct MI355X and FlyDSL, as docs/05-using-it.md describes. The tests of
+the torch layer, which run on any machine, are one directory up.
 
-Most tests compare the kernel's output with the fp64 reference of `zmoe.reference` or with the bits of another build.
-The others check a plan on the device against its host mirror word for word, or read the final ISA of a build.
+Most tests compare the output of the kernel with the fp64 reference of `zmoe.reference` or
+with the bits of another build. The other tests check a plan on the device against its host mirror word for word,
+or they read the final ISA of a build.
 
 ## Running
 
@@ -16,32 +17,34 @@ python -m pytest tests/kernel/test_any_grid.py -k small    # the small shapes of
 python tests/kernel/goal_matrix.py --shapes small          # the correctness matrix as a script
 ```
 
-What a run needs:
+A run needs the following:
 
 | Need | Detail |
 |---|---|
 | the routing trace | Tests with replayed routing (`"replay:prefill"`, `"replay:decode"`) read expert ids that were recorded from Qwen3-30B-A3B. Set `ZMOE_ROUTING_TRACE` to the trace file (`benchmarks/routing/README.md` describes it). Without it those tests fail with a `FileNotFoundError` that names the variable. 28 of the 45 files have such tests |
 | a GPU of its own | A session takes a lock on its GPU, and a second session refuses to start (`support/session.py`). Two default builds in two processes on one GPU meet flag-wait deadlines |
-| memory | One set of DeepSeek-V3 weights in MXFP4 takes 26.6 GiB on the GPU and its packed copy 5.6 GiB more (computed), and several files hold two sets. torch reports 287 GiB on an MI355X. The check below ran the files in 12 processes |
-| time | A build is compiled when a test first uses it, and FlyDSL keeps it in its cache (`FLYDSL_RUNTIME_CACHE_DIR`). On system A on day 9 the 45 files took 45 minutes of test time in 12 processes, 94 to 389 s each. The cache held the builds: of its 3,681 files, 18 were written during the check. A DeepSeek-V3 build that is not in the cache compiled in 6 to 30 s there: `test_lds_waits.py` and `test_column_frontier.py` compile 31 builds without the cache, each in a fresh process, in 370 s |
+| memory | One set of DeepSeek-V3 weights in MXFP4 takes 26.6 GiB on the GPU and its packed copy 5.6 GiB more by our computation, and several files hold two sets. torch reports 287 GiB on an MI355X. The check below ran the files in 12 processes |
+| time | A build is compiled when a test first uses it, and FlyDSL keeps it in its cache (`FLYDSL_RUNTIME_CACHE_DIR`). On system A on day 9 the 45 files took 45 minutes of test time in 12 processes, 94 to 389 s each. The cache held the builds, and of its 3,681 files 18 were written during the check. A DeepSeek-V3 build that is not in the cache compiled in 6 to 30 s there. The files `test_lds_waits.py` and `test_column_frontier.py` compile 31 builds without the cache, each in a fresh process, in 370 s |
 
-`test_compiler_patch.py` is the exception: it needs `llc` and `FileCheck` of an LLVM build and no GPU.
+The exception is `test_compiler_patch.py`, which needs `llc` and `FileCheck` of an LLVM build and no GPU.
 
 ## Markers
 
-| Marker | Meaning | Runs by default |
+| Marker | Meaning | Run by default |
 |---|---|---|
 | `gpu` | the test needs the kernel; where `zmoe.kernel_available()` is false the file is reported as skipped | yes, on the device |
 | `controls` | the test launches a build with a barrier, a wait or a check left out on purpose | no: give `--controls` |
 | `two_process` | the test starts a second process on the GPU of the run | no: give `--two-process` |
 | `pins_default(field, ...)` | the test asserts the default value of these `ZMoeConfig` fields | yes; skipped when `ZMOE_LEVERS` or `ZMOE_KBYTES` forces one of them |
 
-There are 8 controls. Some show that a test can fail: the build without a barrier gives a wrong result under the
-delay that the build with the barrier survives. The others show that a barrier or a wait changes no bit on an idle
-GPU. Such a build can fault or hang a GPU, and with it the work of everybody else on that GPU.
+The directory has 8 controls, some of which show that a test can fail. In these controls the build without a
+barrier gives a wrong result under the delay that the build with the barrier survives. The other controls show
+that a barrier or a wait changes no bit on an idle GPU. The build of a control can fault or hang a GPU, and with it
+the work of everybody else on that GPU.
 
-The 2 two-process tests run two Z-MoE processes on one GPU, with the build for a shared GPU and with the default
-build. The default build then meets flag-wait deadlines, and both processes hold the GPU for minutes.
+The 2 two-process tests run two Z-MoE processes on one GPU, one test with the build for a shared GPU and
+the other with the default build. The default build then meets flag-wait deadlines, and both processes
+hold the GPU for minutes.
 
 Run either kind only on a GPU that nobody else uses:
 
@@ -54,7 +57,7 @@ pytest registers the two options when `tests/kernel` or a file in it is named on
 
 ## Files
 
-| File | What it covers | Tests | Marker |
+| File | Coverage | Tests | Marker |
 |---|---|---|---|
 | `test_any_grid.py` | any grid size g; equal bits over 20 alternating launches; no atomic instruction in the ISA | 457 | `gpu` |
 | `test_argument_gaps_and_duplicates.py` | kernel-argument gaps (the two builds that faulted run with them); duplicate expert ids; the rounding-tie check | 101 | `gpu` |
@@ -91,7 +94,7 @@ pytest registers the two options when `tests/kernel` or a file in it is named on
 | `test_plan_one_lock.py` | the one-launch plan with the lock rule inside | 79 | `gpu` |
 | `test_plan_wait_and_tag_values.py` | the flag wait of the plan; features combined; `TAG_VALUES` rebuilds the first tagged kernel byte for byte | 19 | `gpu` |
 | `test_poison_and_ties.py` | no launch reads an unwritten buffer; rounding ties on the TP8 shard; one session per GPU | 41 | `gpu` |
-| `test_register_budget.py` | `zreg`: registers change, the bits of y do not | 62 | `gpu` |
+| `test_register_budget.py` | the register budget `zreg`, which changes registers and no bit of y | 62 | `gpu` |
 | `test_replay_routing.py` | replayed routing (no launch) | 15 | `gpu` |
 | `test_routing_tensors_and_plan_stamp.py` | int64 and strided routing tensors; the plan stamp at 2^31; the directory of the sorter copy | 19 | `gpu` |
 | `test_rule_grid.py` | rows at the rule's own grid (g = None), by the rule of the correctness matrix | 18 | `gpu` |
@@ -102,9 +105,9 @@ pytest registers the two options when `tests/kernel` or a file in it is named on
 | `test_sweep_schedule.py` | schedule completion in the MXFP4 sweeps (on by default) | 5 | `gpu` |
 | `test_work_cut.py` | the work-based cut: host properties, the device table against its host mirror | 41 | `gpu` |
 
-The other files of the directory:
+The directory also contains the following files:
 
-| File | What it is |
+| File | Description |
 |---|---|
 | `conftest.py` | the markers, the options `--controls` and `--two-process`, and the environment switches |
 | `goal_matrix.py` | the rows and the rule of the correctness matrix, for the tests that import them. The matrix as a documented benchmark is `benchmarks/correctness_matrix.py` |
@@ -137,8 +140,9 @@ The other files of the directory:
 
 ## Release Check
 
-On day 9 every file of this directory ran on system A, in 12 processes: 5,566 passed, 118 skipped,
-0 failed. This is a check that the published tree works. It is not a new number of record.
+On day 9 we ran every file of this directory on system A in 12 processes. In this run 5,566 tests passed,
+118 were skipped and 0 failed. The run is a check that the published tree works, and its counts are
+not new numbers of record. The following table lists the skipped tests by reason:
 
 | Skipped | Reason |
 |---|---|
@@ -151,26 +155,27 @@ On day 9 every file of this directory ran on system A, in 12 processes: 5,566 pa
 | 2 | `test_slab_layout.py`: the shape does not take the layout |
 | 3 | one each: `ZMOE_POISON` is not set, one weight format is enough, `ZMOE_LLVM_BIN` is not set |
 
-The controls and the two-process tests were not run from this tree. The driver of the two-process tests ran with an
-idle partner, which is one process on the GPU.
+We did not run the controls and the two-process tests from this tree. The driver of the two-process tests did run,
+but with an idle partner, which amounts to one process on the GPU.
 
-The last state of the kernel was tested on system B on day 8 with 5,695 tests: 5,584 passed, 111 skipped, 0 failed
-(docs/06-experiments.md). This directory has 5,684 of them. Test by test, 5,674 have the same outcome in both runs. The
-other 10 are the controls and the two-process tests, which ran on system B and are skipped here. The 11 tests that
-are missing are listed below.
+We tested the last state of the kernel on system B on day 8 with 5,695 tests, as docs/06-experiments.md reports.
+Of these, 5,584 passed, 111 were skipped and 0 failed. This directory has 5,684 of them. Compared test by test,
+5,674 have the same outcome in both runs. The other 10 are the controls and the two-process tests, which ran on
+system B and are skipped here. The 11 tests that are missing are listed below.
 
-`goal_matrix.py` ran in the same check: 350 rows, 238 pass, 112 pass with rounding ties of h, 0 fail.
+`goal_matrix.py` ran in the same check. It has 350 rows,
+of which 238 pass, 112 pass with rounding ties of h and 0 fail.
 
-With `ZMOE_ISA_GUARD=1` the two files that hold those 10 tests ran as well: 72 passed, 2 skipped, 0 failed in 832 s.
-The guard read 44 builds and flagged none.
+We also ran the two files that hold the 10 tests that need `ZMOE_ISA_GUARD=1`, with the variable set. In that
+run 72 tests passed, 2 were skipped and 0 failed. The run took 832 s, and the guard read 44 builds and flagged none.
 
 ## Tests Not Included
 
-Eleven tests of the last state are not here.
+Eleven tests of the last state of the kernel are not in this directory.
 
-- Seven tests start FlyDSL's `moe_2stage_a16wmix` as a second process on the same GPU and count the wrong results of
-  the first. On day 8 six of them passed and one was skipped because its control did not fire. Their drivers run the
-  baseline through the benchmark code of the experiments, which this directory does not carry.
-- Two tests of the compiler patch compile the LLVM IR of an older build of the kernel. That file is not published;
-  the lit test of the patch is here.
+- Seven tests start FlyDSL's `moe_2stage_a16wmix` as a second process on the same GPU and count the wrong
+  results of the first process. On day 8 six of them passed and one was skipped because its control did not fire.
+  Their drivers run the baseline through the benchmark code of the experiments, which this directory does not carry.
+- Two tests of the compiler patch compile the LLVM IR of an older build of the kernel. That file is not published,
+  but the lit test of the patch is here.
 - One test with two cases timed a checked call against a frozen copy of an older op.

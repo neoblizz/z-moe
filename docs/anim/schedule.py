@@ -15,16 +15,17 @@ from zmoe.plan import plan
 ROWS = [64, 16, 16, 32, 16, 48]  # token rows of six experts: one tile each in the 64-row build
 G = 4
 
-TITLE = "One call, two schedules"
-LINE_NAME = "the call: six tiles on one line, in cost blocks"
-NAMES = ["whole tiles, handed out in turn", "one line of work, four equal shares"]
-PROVENANCE = "Six tiles of 4, 1, 1, 2, 1 and 3 row blocks. Cost in the planner's blocks, not a timing."
+TITLE = "Two schedules of six tiles on four workgroups"
+LINE_NAME = "the six tiles of the call on one line, in cost blocks"
+NAMES = ["whole tiles handed out in turn", "one line cut into four equal shares"]
+PROVENANCE = ("Six tiles with 4, 1, 1, 2, 1 and 3 row blocks on four workgroups. "
+              "Costs are computed by the planner and are not measured.")
 CAPTIONS = [
-    "Whole tiles in turn end at 75. One line cut in four shares ends at 54.",
-    "Six experts got 4, 1, 1, 2, 1 and 3 blocks of rows: six unequal tiles.",
-    "Whole tiles in turn: one workgroup ends at 75, two end at 32 and 35.",
-    "One line, four equal shares. A cut one block from a boundary snaps.",
-    "All workgroups end between 52 and 54. Tiles 1 and 4 have two writers.",
+    "A lane ends at the total cost of its workgroup. Dashed cells are idle.",
+    "A tile with more row blocks costs more and is drawn longer.",
+    "Each workgroup takes the next whole tile.",
+    "Three cuts make four equal shares. One cut snaps to a tile boundary.",
+    "Each workgroup takes one share. Tiles 1 and 4 have two writers each.",
 ]
 
 
@@ -116,6 +117,7 @@ def static(c, d, caption):
     assert len(caption) <= style.CAPTION_MAX, (len(caption), caption)
     c.text(M, H - 44, caption, "caption", "medium")
     c.text(M, H - 22, PROVENANCE, "provenance", "regular", "ink 2")
+    assert M + c.text_width(PROVENANCE, "provenance") <= style.WIDTH - M, "the provenance line is too long"
 
 
 def ends(c, d, group, idle):

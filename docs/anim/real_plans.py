@@ -20,9 +20,9 @@ SOURCE = os.path.normpath(os.path.join(style.HERE, "..", "..", "results", "plans
 CALLS = ["m16dec", "m64dec"]
 EXPERTS, K = 256, 8  # the layer of the two calls: DeepSeek-V3's shape
 
-TITLE = "Two real decode calls as plans"
-CAPTION = "Left: three slices in every tile. Right: shares cross tile boundaries."
-PROVENANCE = "The planner's plans for the routing of one recorded call each: computed on the host, not a timing."
+TITLE = "Plans of two real decode calls"
+KEY = "Each row is one tile of {} units. The two blues alternate from one workgroup to the next."
+PROVENANCE = "Plans computed by the planner on the host for the routing of one recorded call each. They are not timing results."
 
 
 def data():
@@ -48,12 +48,12 @@ def data():
             row = owner[0]
             d["edges"] = [0] + [u for u in range(1, U) if row[u] != row[u - 1]] + [U]
             parts = " + ".join(str(b - a) for a, b in zip(d["edges"], d["edges"][1:]))
-            d["name"] = f"{s['tokens']} tokens: {n} tiles cut {parts}"
-            d["note"] = f"{ranks} workgroups, one slice each"
+            d["name"] = f"{s['tokens']} tokens in {n} tiles cut {parts}"
+            d["note"] = f"one slice for each of {ranks} workgroups"
         else:
             d["edges"] = [0, U]
-            d["name"] = f"{s['tokens']} tokens: {n} tiles, shares of {' or '.join(map(str, d['sizes']))} units"
-            d["note"] = f"{ranks} workgroups, {two} with pieces of two tiles"
+            d["name"] = f"{s['tokens']} tokens in {n} tiles cut into shares of {' or '.join(map(str, d['sizes']))} units"
+            d["note"] = f"{two} of the {ranks} workgroups have pieces of two tiles"
         out[name] = d
     return out
 
@@ -90,12 +90,12 @@ def check(d):
         if p.slices:
             edges = [p.cut[w] for w in range(p.slices)] + [p.U]
             parts = " + ".join(str(b - a) for a, b in zip(edges, edges[1:]))
-            want = f"{c['tokens']} tokens: {len(p.tiles)} tiles cut {parts}"
-            note = f"{p.workers} workgroups, one slice each"
+            want = f"{c['tokens']} tokens in {len(p.tiles)} tiles cut {parts}"
+            note = f"one slice for each of {p.workers} workgroups"
         else:
             edges = [0, p.U]
-            want = f"{c['tokens']} tokens: {len(p.tiles)} tiles, shares of {' or '.join(map(str, sizes))} units"
-            note = f"{p.workers} workgroups, {two} with pieces of two tiles"
+            want = f"{c['tokens']} tokens in {len(p.tiles)} tiles cut into shares of {' or '.join(map(str, sizes))} units"
+            note = f"{two} of the {p.workers} workgroups have pieces of two tiles"
         same(f"{name}: edges, name, note", (c["edges"], c["name"], c["note"]), (edges, want, note))
         allowed |= set(edges) | set(sizes) | {c["tokens"], len(p.tiles), len(p.tiles) - 1, p.workers, two}
         allowed |= {b - a for a, b in zip(edges, edges[1:])} | {-(-len(p.tiles) // 2) - 1, -(-len(p.tiles) // 2)}
@@ -135,6 +135,8 @@ def figure(d):
         t1 = min(p["tiles"], t0 + (ROWS if k == 0 else -(-p["tiles"] // 2)))
         first[k] = t1
         if t0 == 0:
+            room = min([x - GUTTER - 16 for x, other in COLUMNS if other > k] + [style.WIDTH - M]) - (x0 - GUTTER)
+            assert max(c.text_width(p["name"], "label", "medium"), c.text_width(p["note"])) <= room, (p["name"], "runs into the next plan")
             c.text(x0 - GUTTER, 62, p["name"], "label", "medium")
             c.text(x0 - GUTTER, 82, p["note"], "label", "regular", "ink 2")
         # The units of a tile, over the plan.
@@ -152,8 +154,12 @@ def figure(d):
         c.text(x0 - 8, GRID_Y + 4, f"tile {t0}", "label", "regular", "ink 2", "rm")
         c.text(x0 - 8, bottom - 6, f"tile {t1 - 1}", "label", "regular", "ink 2", "rm")
     assert first == [d[name]["tiles"] for name in CALLS], "a tile is not drawn"
-    assert len(CAPTION) <= style.CAPTION_MAX, (len(CAPTION), CAPTION)
-    c.text(M, H - 44, CAPTION, "caption", "medium")
+    units = {d[name]["U"] for name in CALLS}  # the key says what a row and the two blues are
+    assert len(units) == 1, units
+    key = KEY.format(units.pop())
+    assert c.text_width(key) <= style.WIDTH - 2 * M, "the key is longer than the panel"
+    c.text(M, H - 44, key, "label", "regular", "ink 2")
+    assert c.text_width(PROVENANCE, "provenance") <= style.WIDTH - 2 * M, "the provenance line is too long"
     c.text(M, H - 22, PROVENANCE, "provenance", "regular", "ink 2")
     return c
 

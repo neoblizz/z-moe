@@ -1,11 +1,11 @@
 # Results Data
 
-Every figure, table and number in this repository is drawn from a file in this directory. Each file is made from one of
-our records. The table says what a file holds, whether it was measured or computed,
-on which system and day, by what method, and where it is used. Figures are in [`docs/fig/`](../docs/fig) and the scripts
-that draw them in [`docs/anim/`](../docs/anim).
+This directory contains the data behind every figure, table and number in this repository. Each file was made
+from one of our records. For every file, the table below lists what it contains, whether its content was measured or
+computed, on which system and day, by which method, and where it is used. The figures are in [`docs/fig/`](../docs/fig),
+and the scripts that draw them are in [`docs/anim/`](../docs/anim).
 
-| File | What it holds | Kind | System | Day | Method | Used by |
+| File | Contents | Kind | System | Day | Method | Used in |
 |---|---|---|---|---|---|---|
 | `table_of_record.csv` | 140 rows, one per workload point, system, variant and mode: mean and median time, the baseline's, the ratio, the run's A/A, the margin, the class, the round means, the baseline's configuration | measured; margin and class computed | A, B | 8 | held timing, every arm of a point in one run | `results.png`, `reading.gif`; README, chapter 6 |
 | `summarize.py` | the win, tie and loss counts from that table, and the ratios that are not counted | | | | | chapter 6 |
@@ -23,54 +23,58 @@ that draw them in [`docs/anim/`](../docs/anim).
 | `trace_calibration.csv` | what a thread trace shows (shares of EXEC, STALL, WAIT, IDLE) next to the busy share of the matrix unit, for three calibration kernels, the phases of Z-MoE and the baseline's two kernels | measured | B | 6 to 7 | traces taken with one recipe | `calibration.png`; chapters 6 and 8 |
 | `balance.csv` | busy time per compute unit at 4 points: spread over the device, max over mean, shares of work, flag wait and reduction | measured | B | 6 to 7 | in-kernel stamps, 40 launches | chapter 6 |
 | `real_weights.csv` | 72 experts in 16 layers of the public DeepSeek-V3 checkpoint: the spread of the output-channel norms inside groups of 8 adjacent channels, and inside the kernel's q15 slots | norms measured; spreads computed | no GPU | 7 | channel norms of the down projection | chapters 5 and 7 |
-| `history.csv` | the kernel states by day and the counts against the baseline, each with its method, system and baseline configuration | measured | first, A, B | 2 to 8 | stated per row; the rows do not compare | chapter 8 |
+| `history.csv` | the kernel states by day and the counts against the baseline, each with its method, system and baseline configuration | measured | first, A, B | 2 to 8 | stated per row; the rows cannot be compared with one another | chapter 8 |
 | `dead_ends.csv` | 22 dead ends, two of them about the measurement itself: the idea, what we expected, the result, the cause, whether we built it, its configuration flag | stated per row | not recorded per row | 2 to 8 | a ratio there is the new time over the old | chapter 7 |
 | `correctness.csv` | the correctness matrix, the rows at the rule's own grid, the test suite, the output hashes, the error against the reference | measured | first, A, B | 2 to 8 | stated per row | chapters 6 and 9 |
 
 ## Conventions
 
-A speed is a ratio of two times from one run, with Z-MoE's time on top: 0.814 means Z-MoE took 0.814 of the baseline's
-time, and a value below 1 means Z-MoE is faster. The baseline is FlyDSL's two-stage MoE kernel `moe_2stage_a16wmix` at
-its best configuration for the point, which the column `baseline_config` names.
+We report a speed as the ratio of two times from one run, with the time of Z-MoE in the numerator. A ratio
+of 0.814 means that Z-MoE took 0.814 of the baseline's time, and a value below 1 means that Z-MoE is faster.
+The baseline is FlyDSL's two-stage MoE kernel `moe_2stage_a16wmix` at its best configuration for the point,
+which the column `baseline_config` names.
 
-The method is held timing. Every arm of a point (the default, the fast variant, a second copy of the default, the
-baseline) runs in the same run on one GPU, in one shared memory arena. An arm is held: called in a loop for 6 s, in 2
-rounds, over 8 routing draws in rotation. Mode `sync` synchronizes the device after every call; mode `queued` issues 58
-calls and synchronizes once, which is what a serving engine does.
+These times are measured with a method that we call held timing. The arms of a point are the default build, the
+fast variant, a second copy of the default and the baseline, and all of them are timed in one run, on one GPU
+and in one shared memory arena. An arm is held, which means that it is called in a loop for 6 s, in 2 rounds,
+over 8 routing draws in rotation. In mode `sync` the device is synchronized after every call. In mode
+`queued` 58 calls are issued before the device is synchronized once, which is what a serving engine does.
 
-The mean decides. The 8 draws of a hold differ in work, so the median call belongs to one draw and the mean to all of
-them; the tables give both. On system B the method resolves about 0.3 % on a mean.
+A comparison is decided by the mean time. The 8 draws of a hold differ in work, so the median call belongs to one draw,
+whereas the mean covers all of them. The tables give both values. On system B the method resolves about 0.3 % on a mean.
 
-A/A is the second copy of the default over the first, in the same run. A ratio is a win or a loss when it lies further
-from 1 than the margin, `max(0.01, 2 * abs(A/A - 1))`, and a tie otherwise.
+A/A is the ratio of the second copy of the default to the first copy in the same run. A ratio is a win or a loss when it
+lies further from 1 than the margin, `max(0.01, 2 * abs(A/A - 1))`, and it is a tie otherwise.
 
-Five holds of the runs of record are not counted: their mean time was an artifact of the hold, and we report no time
-and no ratio for them. In `table_of_record.csv` a row with such a hold has the class `not_counted`, and
+Five holds of the runs of record are not counted. Their mean time was an artifact of the hold, and we report no time
+and no ratio for them. In `table_of_record.csv` a row with such a hold has the class `not_counted`, and the column
 `not_counted_hold` says whether the hold is the row's `own` or the `baseline`'s. That leaves six ratios of the table
 without a value, and `summarize.py` lists them.
 
-A and B are two systems of AMD Instinct MI355X. No ratio mixes them. "first" is the system the work started on; we
-worked on it until day 5. Days count from day 1, the first day of the work, to day 8. Days 9 and 10 are the release
-check: we ran the scripts of `benchmarks/` from the published tree (`benchmarks/README.md`); those runs are checks,
-not numbers of record.
+A and B are two systems of AMD Instinct MI355X, and no ratio mixes them. The entry "first" stands for the
+system on which we started the work and worked until day 5. Days are counted from day 1, the first
+day of the work, to day 8. Days 9 and 10 are the release check, in which we ran the scripts of
+`benchmarks/` from the published tree (`benchmarks/README.md`). Those runs are checks, and their numbers
+are not numbers of record.
 
-The weights in every timing run are synthetic. Real routing is a replay: the expert ids that Qwen3-30B-A3B (128 experts,
-top 8) chose on coding-assistant sessions, with each of its experts split evenly over two of the 256 experts of the
-DeepSeek-V3 shape. It is not DeepSeek-V3's own routing.
+The weights in every timing run are synthetic. Real routing is a replay of the expert ids that Qwen3-30B-A3B (128
+experts, top 8) chose on coding-assistant sessions, with each of its experts split evenly over two of the 256
+experts of the DeepSeek-V3 shape. It is not DeepSeek-V3's own routing.
 
-A point is named by its token count and routing: `m64dec` is 64 tokens with real decode routing, `m1024real` real
-prefill routing, `m512uni` uniform routing, `m256bal` balanced routing (every expert the same number of rows).
-`showcase` is 4,096 tokens with balanced routing. Like every timing here it runs at DeepSeek-V3's layer shape (256
-experts, top 8, hidden size 7168, intermediate size 2048, MXFP4 weights). The point is synthetic: every expert gets
-exactly 128 rows, which is the best case for an equal cut. The texts call it 4,096 balanced tokens. The 25 standard
-points have `standard_point` 1; `m2dec`, `m576real` and `m640real` are extra points.
+A point is named by its token count and its routing. For example, `m64dec` is 64 tokens with real decode routing,
+`m1024real` has real prefill routing, `m512uni` has uniform routing and `m256bal` has balanced routing, in which every
+expert has the same number of rows. The point `showcase` is 4,096 tokens with balanced routing, and the chapters
+call it 4,096 balanced tokens. Like every timing here, it runs at DeepSeek-V3's layer shape (256 experts, top 8,
+hidden size 7168, intermediate size 2048, MXFP4 weights). Every expert receives exactly 128 rows at this point.
+This workload is synthetic, and it is the best case for an equal cut. The 25 standard points have the value 1 in
+the column `standard_point`, and `m2dec`, `m576real` and `m640real` are extra points.
 
-Times are in microseconds (`us` in column names) and bytes in MB of 10^6 bytes; `passes_one_wavefront.csv` and
-`mfma_slots.csv` count clock ticks. A kernel state such as `zmoe-r14` names the kernel on a given day; `history.csv`
-lists the states.
+Times are in microseconds (`us` in column names) and bytes are in MB of 10^6 bytes, except that
+`passes_one_wavefront.csv` and `mfma_slots.csv` count clock ticks. A kernel state such as `zmoe-r14` names the kernel on
+a given day, and `history.csv` lists the states.
 
-A build that stamps its phases, and a traced launch, show the structure of a call. Neither is a timing, and the files
-made from them say so in this table.
+A build that stamps its phases and a traced launch both show the structure of a call. Neither of them is a timing, and
+the table above says which files were made from them.
 
 ## Recomputing the Counts
 
@@ -86,65 +90,74 @@ ratios not counted: m1536real A default, m4096real A default, m1536real B defaul
 win, tie and loss follow from the ratio and the margin in 134 of 134 counted rows
 ```
 
-The script counts the column `class`. For every counted row it also computes win, tie or loss again from the row's
-ratio and margin, and its last line says in how many rows the two agree.
+The script counts the values of the column `class`. For every counted row it also computes win, tie or loss again from
+the ratio and the margin of the row, and its last line reports in how many rows the two agree.
 
 ## File Notes
 
-`table_of_record.csv`. Below 27 tokens the fast variant runs the default build, so its ratio there repeats the default's
-within the A/A. At `showcase` on B the A/A by mean is 0.9893: the second copy of the default read 2,176.9 and 2,176.7 µs
-in its two rounds, the first copy 2,200.0 and 2,200.6 µs. Fast over default there is 0.9558 by mean and 0.9557 by
-median. At `m768real` on A the table has one round of each hold. In a row of class `not_counted` the times of the hold
-that is not counted and the row's ratio are empty, and the times of the other hold stay. Where that hold is the
-default's, the A/A of the run and the fast variant's ratio to the default are empty as well, in both rows of the point.
-The margin is filled in every row.
+In `table_of_record.csv` the ratio of the fast variant below 27 tokens repeats the default's within the A/A,
+because the fast variant runs the default build there. At `showcase` on B the A/A by mean is 0.9893. In the
+two rounds the second copy of the default read 2,176.9 and 2,176.7 µs, and the first copy read 2,200.0 and 2,200.6 µs.
+The ratio of the fast variant to the default at that point is 0.9558 by mean and 0.9557 by median. At `m768real`
+on A the table has one round of each hold. In a row of class `not_counted` the times of the hold that is not
+counted and the row's ratio are empty, and the times of the other hold remain. Where the hold that is not
+counted is the default's, the A/A of the run and the fast variant's ratio to the default are empty as well,
+in both rows of the point. The margin is filled in every row.
 
-`baseline_config`. `B16` or `B32` is the baseline's tile height in rows. For its first kernel `tn` is the tile width,
-`kw` the K split and `bnt1` the cache policy of the weight loads (0 cached, 2 non-temporal). For its second kernel `tn2`
-and `bnt2` mean the same, `tk2` is the K tile and `xcd2` the XCD swizzle. An option that is not named keeps the
-baseline's own default. Where a point has several candidates, the one with the lowest mean in that run is the row.
+In the column `baseline_config`, `B16` or `B32` is the baseline's tile height in rows. For its first kernel,
+`tn` is the tile width, `kw` is the K split and `bnt1` is the cache policy of the weight loads, where 0 means
+cached and 2 means non-temporal. For its second kernel, `tn2` and `bnt2` have the same meaning, `tk2` is the K
+tile and `xcd2` is the XCD swizzle. An option that is not named keeps the baseline's own default. Where a point
+has several candidates, the row is the one with the lowest mean in that run.
 
-`matrix_units.npz`. `zmoe_busy`, `baseline_first_kernel_busy` and `baseline_second_kernel_busy` have one row per traced
-compute unit and one column per bin, counted from the kernel's earliest wavefront start. A matrix instruction occupies
-its matrix unit for 16 clock ticks from its issue, and a value is the mean over the unit's four matrix units. The
-baseline keeps 1.96 and 3.91 wavefronts resident per SIMD in its two kernels, so its busy share of wavefront lifetime
-(28.69 % and 13.88 %) is far below its busy share of the wall clock (56.15 % and 54.28 %); compare kernels by the wall
-clock. `kernel_span_us_all_units` in the summary is the span over all 256 compute units, `traced_units_span_us` over
-the 32 traced ones.
+In `matrix_units.npz` the arrays `zmoe_busy`, `baseline_first_kernel_busy` and
+`baseline_second_kernel_busy` have one row per traced compute unit and one column per bin, and the bins
+are counted from the kernel's earliest wavefront start. A matrix instruction occupies its matrix unit for
+16 clock ticks from its issue, and a value is the mean over the four matrix units of the compute unit.
+The baseline keeps 1.96 and 3.91 wavefronts resident per SIMD in its two kernels. Its busy share of
+wavefront lifetime, 28.69 % and 13.88 %, is therefore far below its busy share of the wall clock. The
+wall-clock share is 56.15 % and 54.28 %, and kernels should be compared by it. In the summary,
+`kernel_span_us_all_units` is the span over all 256 compute units and `traced_units_span_us` is the span
+over the 32 traced ones.
 
-`passes_one_wavefront.csv` and `mfma_slots.csv` take shader engine 0, SIMD 0. Over all 128 traced wavefronts a
-gate and up pass takes 241,586 ticks on average and a down pass 70,822. The window of `mfma_slots.csv` is 3,456 ticks in
-both traces, room for 216 matrix instructions: Z-MoE issued 208 of them, and the two wavefronts that share the SIMD in
-the baseline's first kernel issued 129. `issue_tick` counts from the start of the window, which in the Z-MoE trace lies
-inside the third gate and up pass.
+`passes_one_wavefront.csv` and `mfma_slots.csv` are taken from shader engine 0, SIMD 0. Over all 128 traced wavefronts,
+a gate and up pass takes 241,586 ticks on average and a down pass takes 70,822. The window of `mfma_slots.csv` is 3,456
+ticks in both traces, which is room for 216 matrix instructions. Z-MoE issued 208 of them, and the
+two wavefronts that share the SIMD in the baseline's first kernel issued 129. The column `issue_tick` counts from the
+start of the window, which in the Z-MoE trace lies inside the third gate and up pass.
 
-`bytes.csv`. The middle variant, `fast_partials_only`, is the default with half-size slabs (its partial outputs): the
-fast variant as it stood on day 7. The count does not include the two cut levers that today's fast variant adds. It
-dates from day 7, before the even layout became the default, and its times are the held times of that day. At
-`m1024bal` the baseline's `call_us` and the three `time_over_baseline` cells are empty, as in the table of record: the
-baseline's hold at that point on system B is not counted. `read_minus_needed_read_mb` is what a kernel read from memory
-beyond the bytes it needs by arithmetic: for Z-MoE at `m576real`, `m1024bal` and `showcase` that is x and h fetched
-again by later passes, and for the baseline a negative value is what its L2 saved.
+The middle variant of `bytes.csv`, `fast_partials_only`, is the default with half-size slabs (its partial outputs),
+which is the fast variant as it stood on day 7. The count does not include the two changes to the cut
+that today's fast variant adds. It dates from day 7, before the even layout became the default, and its times
+are the held times of that day. At `m1024bal` the baseline's `call_us` and the three `time_over_baseline` cells
+are empty, as in the table of record, because the baseline's hold at that point on system B is not counted.
+The column `read_minus_needed_read_mb` is what a kernel read from memory beyond the bytes it needs by arithmetic.
+For Z-MoE at `m576real`, `m1024bal` and `showcase` that is x and h fetched again by later passes, and for the
+baseline a negative value is what its L2 saved.
 
-`launch_timeline_m576.csv`. Launch ids 208 to 255 own no tile: their `work_end_us` comes 1.1 to 2.5 µs after the start.
-Their flag wait ends between 740 and 767 µs before the even layout and between 681 and 743 µs after it, while the last
-worker ends at 1,006 and at 979 µs.
+In `launch_timeline_m576.csv`, launch ids 208 to 255 own no tile, so their `work_end_us` comes 1.1 to
+2.5 µs after the start. Before the even layout their flag wait ends between 740 and 767 µs, while the last
+worker ends at 1,006 µs. After it their flag wait ends between 681 and 743 µs, while the last worker ends at 979 µs.
 
-`even_layout.csv`. The bytes and the pairs belong to one input, which has 29 second or third tiles, and the held ratios
-to 8 other routing draws with 14 to 27 such tiles, 23 on average, so the two describe different calls.
+The bytes and the pairs in `even_layout.csv` belong to one input, which has 29 second or third tiles.
+The held ratios belong to 8 other routing draws, which have 14 to 27 such tiles and 23 on average,
+so the two describe different calls.
 
-`grid_sweep.csv`. The 3 rows of kind `forced_one_workgroup_per_tile` are one run on system B at 16-, 64- and 256-token
-decode, in which the grid of every draw is its tile count; `grid` holds the largest of the 8 draws and `note` the range.
-Their ratios are to the kernel's own grid (kind `rule`) held in the same run, whose mean is in
-`rule_grid_mean_us_same_run`: 1.835 at 16 tokens and 1.067 at 64, by mean. At 256 tokens the kernel's own cut already is
-one tile per workgroup for a draw of up to 256 tiles, 7 of the 8 draws, and the row reads 1.072 by mean and 1.014 by
-median. The columns `over_rule_grid_by_median`, `rule_grid_mean_us_same_run` and `note` are new, and the first two are
-filled in every row.
+The 3 rows of kind `forced_one_workgroup_per_tile` in `grid_sweep.csv` come from one run on system B at 16-, 64-
+and 256-token decode, in which the grid of every draw is its tile count. The column `grid` holds the largest
+grid of the 8 draws, and `note` holds the range. The ratios of these rows are relative to the kernel's own
+grid (kind `rule`) held in the same run, and the mean of that hold is in `rule_grid_mean_us_same_run`. By
+mean the ratios are 1.835 at 16 tokens and 1.067 at 64. At 256 tokens the kernel's own cut is already one
+tile per workgroup for a draw of up to 256 tiles, which applies to 7 of the 8 draws. That row reads 1.072 by
+mean and 1.014 by median. The columns `over_rule_grid_by_median`, `rule_grid_mean_us_same_run` and `note`
+are new, and the first two are filled in every row.
 
-`real_weights.csv`. A q15 slot holds 8 output channels that share one exponent: four adjacent columns of the even
-16-column block of a pair and the same four of the odd block, so channels 0 to 3 and 16 to 19 are the first slot. The
-probe that took the sample grouped 8 adjacent channels, and `largest_spread_in_a_slot` and the three columns
-`slots_at_least_8x`, `_16x` and `_32x` keep the probe's grouping. The four columns with `kernel` in their names hold the
-same statistics for the kernel's slots, computed from the same norms. With the kernel's slots the largest spread before
-the last layer is 4.45, where adjacent channels give 4.30. In the last layer the largest spreads are 22.0 and 29.0 with
-either grouping, in experts 128 and 255, which have 5 and 4 slots at 16 or more (3 and 5 groups of adjacent channels).
+The probe that took the sample in `real_weights.csv` grouped 8 adjacent channels, and the column
+`largest_spread_in_a_slot` and the three columns `slots_at_least_8x`, `_16x` and `_32x` keep the probe's grouping.
+A q15 slot of the kernel holds 8 output channels that share one exponent. They are four adjacent columns of the
+even 16-column block of a pair and the same four columns of the odd block, so channels 0 to 3 and
+16 to 19 are the first slot. The four columns with `kernel` in their names hold the same statistics for the kernel's
+slots, computed from the same norms. With the kernel's slots the largest spread before the last layer is 4.45, and
+with adjacent channels it is 4.30. In the last layer the largest spreads are 22.0 and 29.0 with either grouping,
+and they occur in experts 128 and 255. These experts have 5 and 4 kernel slots with a spread of 16 or more,
+and 3 and 5 groups of adjacent channels with such a spread.

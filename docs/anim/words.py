@@ -22,9 +22,8 @@ TILE, RANK = 1, 1  # the tile that is pointed at, and the rank whose piece of it
 UNIT = 164  # the unit that is pointed at
 REDUCER = 3
 
-TITLE = "Tile, unit, piece, slab, reducer"
-CAPTION = "Five words, each pointed at once, on the plan of one token."
-PROVENANCE = "One token, its eight experts, six workgroups: the planner's plan, computed on the host."
+TITLE = "Tile, unit, piece, slab and reducer in the plan of a one-token call"
+PROVENANCE = "The planner's plan for one token with eight experts on six workgroups, computed on the host."
 I = 2048  # noqa: E741  the layer's intermediate width (DeepSeek-V3)
 
 
@@ -54,7 +53,7 @@ def data():
         ],
         "line_name": "work line",
         "slab_name": f"{len(used)} slabs",
-        "y_name": f"y: {lines} lines of 64 bytes",
+        "y_name": f"y in {lines} lines of 64 bytes",
     }
 
 
@@ -89,8 +88,10 @@ def check(d):
     same("shares of y", d["shares"], [(sum(sizes[:rho]), sum(sizes[: rho + 1])) for rho in range(R)])
     same("neurons of a unit", (zp.NEURONS, d["words"][1][1]), (I // U, f"{I // U} neurons of one tile"))
     same("names", (d["line_name"], d["slab_name"], d["y_name"]),
-         ("work line", f"{len(slabs)} slabs", f"y: {lines} lines of {32 * 2} bytes"))
+         ("work line", f"{len(slabs)} slabs", f"y in {lines} lines of {32 * 2} bytes"))
     assert 0 <= UNIT < T and 0 <= REDUCER < R
+    assert (len(IDS), tiles, G) == (1, 8, 6) and "one token with eight experts on six workgroups" in PROVENANCE
+    assert len(d["words"]) == 5 and all(name in TITLE.lower() for name, _ in d["words"])  # the title names all five
     allowed = set(range(tiles)) | set(range(ge)) | set(slabs) | set(d["unused"]) | {T, tiles, len(slabs), lines, 64, I // U}
     drawn, text = [], engine.Canvas.text
 
@@ -108,7 +109,7 @@ def check(d):
 
 
 # Layout, shown px.  The line and its cells are those of cut.py, lower on the panel; the slabs and y as in reduce.py.
-H = 402
+H = 380
 M = style.MARGIN
 X0, PITCH, CELL_W, CELL_H, MARK_W = line.X0, line.PITCH, line.CELL_W, line.CELL_H, line.MARK_W
 ux = line.ux
@@ -190,8 +191,8 @@ def figure(d):
     bracket(c, x, ux(b) - 0.5, YS_Y + CELL_H + 8, up=True)
     word(c, x, YS_Y + CELL_H + 30, *words[4], YS_Y + CELL_H + 8, YS_Y + CELL_H + 34)
 
-    assert len(CAPTION) <= style.CAPTION_MAX, (len(CAPTION), CAPTION)
-    c.text(M, H - 44, CAPTION, "caption", "medium")
+    for s, size, face in ((TITLE, "title", "semibold"), (PROVENANCE, "provenance", "regular")):
+        assert M + c.text_width(s, size, face) <= style.WIDTH - M, f"this line is too long: {s}"
     c.text(M, H - 22, PROVENANCE, "provenance", "regular", "ink 2")
     return c
 

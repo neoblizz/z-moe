@@ -15,7 +15,7 @@ import engine
 import schedule
 from zmoe.kernel import cut as zc
 
-WORDS = {4: "four", 6: "six", 8: "eight"}
+WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 6: "six", 8: "eight"}
 drawn = []
 _text = engine.Canvas.text
 
@@ -65,20 +65,24 @@ def check_schedule():
     same("shares", d["share_ends"], share)
     same("tiles with two writers", d["two_writers"], two)
     same("one cut snaps, by one block", [(w, cuts[w - 1] - ideal[w - 1]) for w in snapped], [(2, 1.0)])
-    n = schedule.num
-    lone = [n(v) for w, v in enumerate(turn) if len(cost[w::g]) == 1]
+    same("a tile with more row blocks costs more", [c for _, c in sorted(set(zip(blocks, cost)))], sorted(set(cost)))
+    same("writers of the cut tiles", [tw[t][1] for t in two], [2] * len(two))
     b = [str(v) for v in blocks]
     want = [
-        f"Whole tiles in turn end at {n(max(turn))}. One line cut in {WORDS[ge]} shares ends at {n(max(share))}.",
-        f"{WORDS[len(b)].capitalize()} experts got {', '.join(b[:-1])} and {b[-1]} blocks of rows: {WORDS[len(b)]} unequal tiles.",
-        f"Whole tiles in turn: one workgroup ends at {n(max(turn))}, two end at {lone[0]} and {lone[1]}.",
-        f"One line, {WORDS[ge]} equal shares. A cut one block from a boundary snaps.",
-        f"All workgroups end between {n(min(share))} and {n(max(share))}. Tiles {two[0]} and {two[1]} have two writers.",
+        "A lane ends at the total cost of its workgroup. Dashed cells are idle.",
+        "A tile with more row blocks costs more and is drawn longer.",
+        "Each workgroup takes the next whole tile.",
+        f"{WORDS[ge - 1].capitalize()} cuts make {WORDS[ge]} equal shares. "
+        f"{WORDS[len(snapped)].capitalize()} cut snaps to a tile boundary.",
+        f"Each workgroup takes one share. Tiles {two[0]} and {two[1]} have {WORDS[tw[two[0]][1]]} writers each.",
     ]
     same("captions of schedule", schedule.CAPTIONS, want)
+    same("title of schedule", schedule.TITLE, f"Two schedules of {WORDS[len(b)]} tiles on {WORDS[ge]} workgroups")
+    same("name of the line", schedule.LINE_NAME, f"the {WORDS[len(b)]} tiles of the call on one line, in cost blocks")
     same("provenance of schedule", schedule.PROVENANCE,
-         f"{WORDS[len(b)].capitalize()} tiles of {', '.join(b[:-1])} and {b[-1]} row blocks. Cost in the planner's blocks, not a timing.")
-    same("names", schedule.NAMES[1], f"one line of work, {WORDS[ge]} equal shares")
+         f"{WORDS[len(b)].capitalize()} tiles with {', '.join(b[:-1])} and {b[-1]} row blocks on {WORDS[ge]} workgroups. "
+         "Costs are computed by the planner and are not measured.")
+    same("names", schedule.NAMES, ["whole tiles handed out in turn", f"one line cut into {WORDS[ge]} equal shares"])
     ticks = [v for v in schedule.AXIS_TICKS if v <= max(turn)] + [v for v in schedule.LINE_TICKS if v <= total]
     allowed = set(range(len(cost))) | set(blocks) | set(turn) | set(share) | set(ideal) | set(cuts) | set(ticks) | {total}
     return allowed, schedule.timeline(d)
@@ -100,15 +104,16 @@ def check_cut():
     same("gloss", d["gloss"], f"unit {d['unit']} is slice {d['unit'] % U} of tile {d['unit'] // U}")
     same("owner of the traced unit", d["owner"][d["unit"]], max(w for w in range(g) if cut[w] <= d["unit"]))
     want = [
-        f"One line of work, {WORDS[g]} equal shares.",
-        f"One token, {WORDS[tiles]} experts: {tiles} tiles of {U} units.",
-        f"Flatten: unit = {U} x tile + slice.",
+        "The number under a mark is cut[w], the first unit of workgroup w.",
+        f"Each of the {WORDS[tiles]} experts of the token is one tile of {U} units.",
+        f"The tiles are laid end to end, so that unit = {U} x tile + slice.",
         "Workgroup w owns the units from cut[w] to cut[w + 1].",
-        "A unit finds its tile by a divmod: no table, no search.",
+        "A divmod gives the tile of a unit without a table or a search.",
     ]
     same("captions of cut", cut_anim.CAPTIONS, want)
+    same("title of cut", cut_anim.TITLE, f"A work line of {T} units cut for {WORDS[g]} workgroups")
     same("provenance of cut", cut_anim.PROVENANCE,
-         f"One token and its {WORDS[tiles]} experts on {WORDS[g]} workgroups: the kernel's equal-unit cut.")
+         f"One token and its {WORDS[tiles]} experts on {WORDS[g]} workgroups, with the kernel's equal-unit cut.")
     allowed = set(range(tiles + 1)) | set(cut) | {round(w * T / g, 1) for w in range(g + 1)} | {T, g, U, d["unit"]}
     allowed |= set(divmod(d["unit"], U))
     return allowed, cut_anim.timeline(d)

@@ -18,16 +18,16 @@ from engine import Canvas, quantize
 RESULTS = os.path.join(style.HERE, "..", "..", "results")
 ARMS = ["before", "after"]
 
-TITLE = "One call, 256 launch ids: work, then the sum"
+TITLE = "Timeline of the 256 launch ids of one call, sorted by end of work"
 NAMES = {"before": "before the even layout", "after": "after the even layout"}
 LAST = {"before": "last end of work 1,006 µs", "after": "last end of work 979 µs"}
 IDLE = "48 launch ids own no tile"
-EMPTY = "empty: waiting for flags"  # the stretch between a row's blue and its aqua; said once, in the first panel
+EMPTY = "flag wait (left blank)"  # the stretch between a row's blue and its aqua; said once, in the first panel
 HEAVY = {"before": "45 tiles of 4 row blocks", "after": "22 tiles of 4 row blocks"}
 WORK, SUM, ROWS = "work", "the sum", "256 rows, sorted by end of work"
 BEFORE = "1,006 before"
-CAPTION = "Rows dealt evenly: the last end of work moves from 1,006 to 979 µs."
-PROVENANCE = "A real 576-token call on system B, medians of 12 launches. Stamped build: structure, not a timing."
+PROVENANCE = ("A real 576-token call on system B, medians of 12 launches. "
+              "The stamped build shows structure and is not a timing.")
 TICKS = [0, 200, 400, 600, 800, 1000]
 WORK_OF_IDLE_US, EMPTY_TO_US = 3, 680  # an id without a tile: its work ends inside 3 µs, its flag wait after 680
 
@@ -66,11 +66,10 @@ def check(d):
              {b for *_, b in rows[-sum(r[4] == heavy for r in rows):]}, {heavy})
         same(f"{a}: the call ends inside the axis", max(e for *_, e, _ in rows) <= T_MAX, True)
         allowed |= {float(len(rows)), float(len(idle)), round(last[a]), float(heavy), float(sum(b == heavy for *_, b in rows))}
-    same("title", TITLE, f"One call, {len(d['before'])} launch ids: work, then the sum")
+    same("title", TITLE, f"Timeline of the {len(d['before'])} launch ids of one call, sorted by end of work")
     same("the mark of the layout before", BEFORE, f"{last['before']:,.0f} before")
     same("rows", ROWS, f"{len(d['before'])} rows, sorted by end of work")
-    same("caption", CAPTION,
-         f"Rows dealt evenly: the last end of work moves from {last['before']:,.0f} to {last['after']:,.0f} µs.")
+    same("last end of work, before and after", [1006, 979], [round(last[a]) for a in ARMS])
     return allowed, last
 
 
@@ -80,7 +79,7 @@ X0, PXU, T_MAX = M, 0.5, 1040  # x of time 0, px per µs, the end of the axis in
 ROW = 0.5  # one launch id
 PANEL = 256 * ROW
 TOPS = [78, 78 + PANEL + 82]
-H = TOPS[1] + PANEL + 24 + 30 + 44
+H = TOPS[1] + PANEL + 24 + 30 + 22
 
 
 class Checked(Canvas):
@@ -138,8 +137,7 @@ def draw(d, allowed, last):
     c.text(M, 34, TITLE, "title", "semibold")
     for arm, top in zip(ARMS, TOPS):
         panel(c, d, last, arm, top)
-    assert len(CAPTION) <= style.CAPTION_MAX, len(CAPTION)
-    c.text(M, H - 44, CAPTION, "caption", "medium")
+    assert c.text_width(PROVENANCE, "provenance") <= style.WIDTH - 2 * M, "the provenance line is too long"
     c.text(M, H - 22, PROVENANCE, "provenance", "regular", "ink 2")
     return c
 

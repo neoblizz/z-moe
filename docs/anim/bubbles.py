@@ -20,16 +20,16 @@ KERNELS = ["baseline_first_kernel", "baseline_second_kernel", "zmoe"]
 BINS_PER_FRAME = 4  # the playhead crosses four bins of 25/3 us in a moving frame
 FPS = 1000 / style.MOVE_MS
 
-TITLE = "Same matrix work, fewer bubbles"
-NAMES = ["the baseline, two kernels", "Z-MoE, one kernel"]
+TITLE = "Matrix-unit activity during one call"
+NAMES = ["baseline (two kernels)", "Z-MoE (one kernel)"]
 COUNTED = "matrix instructions per matrix unit"
 SECOND = "second kernel"
 SUM = "the sum of partial outputs"
 ENDS = ["A lane ends at the", "span of its traced", "launches over all", "{units} compute units."]
-PROVENANCE = ("4,096 balanced tokens, system B. One traced launch per kernel, {traced} of {units} compute units; "
-              "a traced launch is not a timing.")
-HELD = "Held timing on system B: Z-MoE {z} µs, the baseline {b} µs."  # the traces are system B's
-SAME = "The same {n} matrix instructions on every matrix unit."
+PROVENANCE = ("4,096 balanced tokens, system B. One traced launch per kernel, {traced} of {units} compute units. "
+              "A traced launch is not a timing.")
+HELD = "Held timing on system B is {z} µs (Z-MoE) and {b} µs (baseline)."  # the traces are system B's
+SAME = "Both lanes issue {n} matrix instructions on every matrix unit."
 
 
 def read(name):
@@ -68,14 +68,14 @@ def data():
     d["second_per_us"] = FPS * BINS_PER_FRAME * bin_us
     b1, b2, bz = (num(d["busy"][k]) for k in KERNELS)
     d["text"] = {
-        "busy": [f"matrix units busy {b1} % of the time in the first, {b2} % in the second",
-                 f"matrix units busy {bz} % of the call, {num(work)} % while it works"],
+        "busy": [f"matrix units busy {b1} % of the time in the first kernel and {b2} % in the second",
+                 f"matrix units busy {bz} % of the call and {num(work)} % of the time before the sum"],
         "ends": [num(v) + " µs" for v in d["ends"]],
         "note": [s.format(units=units) for s in ENDS],
         "provenance": PROVENANCE.format(traced=rows["zmoe"]["traced_compute_units"], units=units),
         "held": HELD.format(z=num(rec[0]["mean_us"]), b=num(rec[0]["baseline_mean_us"])),
         "same": SAME.format(n=num(d["per_unit"])),
-        "scale": f"1 second here = {num(d['second_per_us'])} µs",
+        "scale": f"1 s of animation = {num(d['second_per_us'])} µs",
     }
     d["raw"] = {"z": z, "rows": rows, "work": work, "rec": rec[0], "units": units}
     return d
@@ -113,9 +113,9 @@ def check(d):
     assert "56 %" in t["busy"][0] and "54 %" in t["busy"][0] and "75 %" in t["busy"][1] and "83 %" in t["busy"][1]
     assert (rec["system"], rec["tokens"], rec["routing"]) == ("B", "4096", "balanced") and "system B" in d["text"]["provenance"]
     assert abs(float(rec["mean_us"]) - 2200.3) < 0.05 and abs(float(rec["baseline_mean_us"]) - 2679.2) < 0.05
-    assert t["held"] == "Held timing on system B: Z-MoE 2,200 µs, the baseline 2,679 µs." and "172,032" in t["same"]
+    assert t["held"] == "Held timing on system B is 2,200 µs (Z-MoE) and 2,679 µs (baseline)." and "172,032" in t["same"]
     assert d["raw"]["units"] == 256 and "32 of 256" in t["provenance"] and "256" in t["note"][3]
-    assert abs(d["second_per_us"] - 12.5 * 4 * 25 / 3) < 1e-6 and t["scale"] == "1 second here = 417 µs"
+    assert abs(d["second_per_us"] - 12.5 * 4 * 25 / 3) < 1e-6 and t["scale"] == "1 s of animation = 417 µs"
     for s in (t["held"], t["same"]):
         assert len(s) <= style.CAPTION_MAX, (len(s), s)
     print("check: every number of bubbles agrees with results/")
@@ -183,7 +183,9 @@ def frame(d, pictures, caption, head=None, busy=False):
     for i, y in enumerate(LANE_Y):
         c.text(M, y - 8, NAMES[i], "label", "medium")
         if busy:
-            c.text(M + c.text_width(NAMES[i], "label", "medium") + 12, y - 8, t["busy"][i], "label", "regular")
+            x = M + c.text_width(NAMES[i], "label", "medium") + 12
+            assert x + c.text_width(t["busy"][i]) <= c.w - M, "the busy shares run past the frame"
+            c.text(x, y - 8, t["busy"][i], "label", "regular")
         c.im.paste(empty[i], (px(X0), px(y)))
         w = min(px(tx(at)) - px(X0), full[i].width)
         c.im.paste(full[i].crop((0, 0, w, full[i].height)), (px(X0), px(y)))
@@ -218,6 +220,7 @@ def frame(d, pictures, caption, head=None, busy=False):
                 c.vrule(tx(head), y - 4, LANE_H + 8, "ink", style.MARK)
     assert len(caption) <= style.CAPTION_MAX, (len(caption), caption)
     c.text(M, H - 44, caption, "caption", "medium")
+    assert c.text_width(t["provenance"], "provenance") <= style.WIDTH - 2 * M, "the provenance line is too long"
     c.text(M, H - 22, t["provenance"], "provenance", "regular", "ink 2")
     return c
 

@@ -22,15 +22,15 @@ SYSTEM = "B"
 BASELINE_KINDS = ["forced_baseline_first_kernel_grid", "forced_baseline_second_kernel_grid"]
 LEFT_OUT = "forced_one_workgroup_per_tile"
 
-TITLE = "Every grid above the kernel's own is slower"
-AXES = "Time of a call, x of its time at the kernel's own grid of {own}, against the workgroups launched"
+TITLE = "Call time against grid size"
+AXES = "Call time relative to its time at the kernel's own grid of {own}, against the number of workgroups launched"
 X_TICKS = [256, 1024, 4096, 16384]  # the last has no label: the axis ends on the largest grid, which has one
 Y_TICKS = [1, 2, 4, 8]  # the last is above every dot
-LABELS = ["the baseline's time", "the baseline's grids"]
-TWICE = "{own} twice: own grid, forced grid"  # every panel has two dots at the first grid
+KEY = [("dot", "time at one grid size"), ("line", "the baseline's time"),  # (mark, what it is), in one line
+       ("stem", "the baseline's grids ({lo} to {hi} times its time)")]
+TWICE = "own grid and forced grid at {own}"  # every panel has two dots at the first grid
 OWN_KIND, FORCED_KINDS = "rule", ["forced", "forced_one_workgroup_per_unit"]
-CAPTION = "At the baseline's grids: {lo} to {hi} x of the baseline's time."
-PROVENANCE = "Held timing, system B, measured, one run per point. Every grid computed a correct y."
+PROVENANCE = "Measured by held timing on system B, with one run per workload point. The output y was correct at every grid."
 
 
 def point_name(p):
@@ -64,7 +64,7 @@ def data():
     own = {at[p]["own"] for p in points}
     assert len(own) == 1, own
     return {"points": points, "at": at, "own": own.pop(), "largest": max(g for p in points for g, _, _ in at[p]["dots"]),
-            "caption": CAPTION.format(lo=f"{min(worst):.2f}", hi=f"{max(worst):.2f}")}
+            "key": [(mark, words.format(lo=f"{min(worst):.2f}", hi=f"{max(worst):.2f}")) for mark, words in KEY]}
 
 
 def numbers(s):
@@ -94,9 +94,8 @@ def check(d):
             over_base.append(float(r["over_baseline_by_mean"]))
         allowed |= set(numbers(point_name(r["point"])))
     assert len(over_base) == 2 * len(d["points"])
-    want = f"At the baseline's grids: {min(over_base):.2f} to {max(over_base):.2f} x of the baseline's time."
-    assert d["caption"] == want, (d["caption"], want)
-    assert len(d["caption"]) <= style.CAPTION_MAX
+    want = f"the baseline's grids ({min(over_base):.2f} to {max(over_base):.2f} times its time)"
+    assert d["key"][-1] == ("stem", want), (d["key"][-1], want)
     assert any("Correct at every grid" in v for r in csv.DictReader(open(DEAD_ENDS)) for v in r.values() if v), "a correct y"
     largest = max(int(r["grid"]) for r in raw)
     assert d["largest"] == largest == max(int(r["baseline_second_kernel_grid"]) for r in raw), "the axis ends on a grid of the baseline"
@@ -114,10 +113,11 @@ def check(d):
 M = style.MARGIN
 COLS, PW, GAP_X, X0 = 3, 202, 24, M + 26  # panels in a row, a panel's width, surface between two, the first panel
 PX_OCT, Y_MIN, Y_MAX = 25, 0.35, 9.0  # shown px per doubling of the time; the range of a panel: room under the
-# baseline's time for two lines of labels in the first panel, and a gridline above the highest dot
+# baseline's time for the label of the two dots in the first panel, and a gridline above the highest dot
 PH = PX_OCT * math.log2(Y_MAX / Y_MIN)
 Y0, ROW = 92, 154  # top of the first row of panels; row to row
 DOT, STROKE = 5, 1.5
+KEY_LINE, KEY_STEM, KEY_GAP = 16, 12, 24  # the key: a sample of the line, of a stem; surface between two entries
 
 
 class Recording(Canvas):
@@ -138,6 +138,7 @@ def draw(d):
     c = Recording(int(round(H)))
     H = c.h
     c.text(M, 34, TITLE, "title", "semibold")
+    assert c.text_width(AXES.format(own=d["own"])) <= style.WIDTH - 2 * M, "the line of the axes is too long"
     c.text(M, 58, AXES.format(own=d["own"]), "label", "regular", "ink 2")
     for i, p in enumerate(d["points"]):
         e = d["at"][p]
@@ -166,13 +167,24 @@ def draw(d):
         for g, v, base in e["dots"]:
             c.rect(x(g) - DOT / 2, y(v) - DOT / 2, DOT, DOT, "work")
         if i == 0:
-            c.text(left + PW, yb + 12, LABELS[0], "label", "regular", "ink 2", "rm")
             twice = TWICE.format(own=d["own"])
             assert c.text_width(twice) <= PW and yb + 29 + 8 <= top + PH, "the label of the two dots does not fit"
             c.text(left, yb + 29, twice, "label", "regular", "ink 2", "lm")
-            g, v = min((g, v) for g, v, base in e["dots"] if base)
-            c.text(x(g) - 8, y(v) - 1, LABELS[1], "label", "regular", "ink 2", "rm")
-    c.text(M, H - 44, d["caption"], "caption", "medium")
+    kx, ky = M, H - 44  # the key, in one line: a mark, then what it is
+    for mark, words in d["key"]:
+        if mark == "dot":
+            c.rect(kx, ky - 5 - DOT / 2, DOT, DOT, "work")
+            kx += DOT + 6
+        elif mark == "line":
+            c.hrule(kx, ky - 5 - STROKE / 2, KEY_LINE, "baseline", STROKE)
+            kx += KEY_LINE + 6
+        else:
+            assert mark == "stem", mark
+            c.vrule(kx, ky - 5 - KEY_STEM / 2, KEY_STEM, "baseline", STROKE)
+            kx += STROKE + 6
+        c.text(kx, ky, words, "label", "regular", "ink 2")
+        kx += c.text_width(words) + KEY_GAP
+    assert kx - KEY_GAP <= style.WIDTH - M, "the key is longer than the panel"
     assert c.text_width(PROVENANCE, "provenance") <= style.WIDTH - 2 * M, "the provenance line is too long"
     c.text(M, H - 22, PROVENANCE, "provenance", "regular", "ink 2")
     return c

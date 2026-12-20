@@ -20,23 +20,23 @@ TOKENS, TOPK, EXPERTS, GRID = 4096, 8, 256, 256  # 4,096 balanced tokens: every 
 PER_K_STEP = 256  # matrix instructions of a wavefront in one K step
 PER_K_STEP_SAYS = "256 matrix instructions per wavefront at 4,096 balanced tokens"  # docs/glossary.md, "K step"
 
-TITLE = "One piece, three products"
+TITLE = "The three matrix products of one piece"
 NOT_TO_SCALE = "the matrices are not to scale"
-HEADS = ["gate and up: {gp} passes of {gu} units", "h, kept here", "down: {dp} passes of {dc:,} columns"]
-OVER = ["x, the tile's {rows} rows", "gate", "up", "{units} units of {neurons} neurons", "this piece's slab: {H:,} columns"]
-UNDER = ["the weights of {gu} units, for gate and for up", "the down weights"]
+HEADS = ["gate and up in {gp} passes of {gu} units", "h stays in place", "down in {dp} passes of {dc:,} columns"]
+OVER = ["the tile's {rows} rows of x", "gate", "up", "{units} units of {neurons} neurons", "the piece's slab of {H:,} columns"]
+UNDER = ["the gate and up weights of {gu} units", "the down weights"]
 K_LINES = ["K = {H:,} columns in {gk} steps", "K = {I:,} neurons in {dk} steps"]
-STRIP = "one traced wavefront's passes, to scale"
-BOTH = "{gp} gate and up passes, {dp} down passes"
+STRIP = "the passes of one traced wavefront drawn to scale"
+BOTH = "{gp} gate and up passes and {dp} down passes"
 COUNT = [("gate and up pass", " of {gp}"), ("down pass", " of {dp}")]  # the number between them is set in mono
-PROVENANCE = ("4,096 balanced tokens: a workgroup owns one whole {rows}-row tile. The strip is one traced wavefront, "
-              "system B, not a timing.")
+PROVENANCE = ("At 4,096 balanced tokens a workgroup owns one whole {rows}-row tile. The strip is a trace on system B "
+              "and is not a timing.")
 CAPTIONS = [
-    "A piece computes h and spends it itself: no piece waits for another.",
-    "Pass 1 of {gp}: gate and up for {gu} units, K = {H:,} in {gk} steps.",
-    "h = silu(gate) * up for {gu} units, kept by this workgroup.",
+    "A piece computes h from gate and up, then uses it in its down passes.",
+    "Pass 1 of {gp} computes gate and up for {gu} units in {gk} K steps.",
+    "After each pass the workgroup keeps h = silu(gate) * up for {gu} units.",
     "The {I:,} neurons of h are now K of the down projection.",
-    "Pass 1 of {dp}: {dc:,} output columns, then one store to its slab.",
+    "Each of the {dp} down passes stores {dc:,} output columns to the slab.",
 ]
 FILL = {"launch": "neutral", "gate_up_pass": "work", "activation": "neutral", "hand_over": "neutral",
         "down_pass": "work 2", "slab_store": "partial", "flag_and_reduction": "partial"}
@@ -79,10 +79,12 @@ def check(d):
     assert n == want, n
     assert n["gp"] * n["gu"] == n["units"] and n["dp"] * n["dc"] == n["H"]
     assert n["H"] // n["gk"] == n["I"] // n["dk"] == 128 and n["H"] % n["gk"] == 0 == n["I"] % n["dk"]  # one K step
-    assert t["heads"] == ["gate and up: 8 passes of 4 units", "h, kept here", "down: 14 passes of 512 columns"]
+    assert t["heads"] == ["gate and up in 8 passes of 4 units", "h stays in place", "down in 14 passes of 512 columns"]
     assert t["k"] == ["K = 7,168 columns in 56 steps", "K = 2,048 neurons in 16 steps"]
-    assert t["captions"][1] == "Pass 1 of 8: gate and up for 4 units, K = 7,168 in 56 steps."
-    assert t["captions"][4] == "Pass 1 of 14: 512 output columns, then one store to its slab."
+    assert t["captions"][1] == "Pass 1 of 8 computes gate and up for 4 units in 56 K steps."
+    assert t["captions"][2] == "After each pass the workgroup keeps h = silu(gate) * up for 4 units."
+    assert t["captions"][4] == "Each of the 14 down passes stores 512 output columns to the slab."
+    assert t["both"] == "8 gate and up passes and 14 down passes"
     assert "2,048 neurons" in t["captions"][3] and "128-row" in t["provenance"] and "128 rows" in t["over"][0]
     assert t["over"][3] == "32 units of 64 neurons" and "7,168" in t["over"][4] and "4 units" in t["under"][0]
     for s in t["captions"]:
@@ -129,7 +131,8 @@ def frame(d, caption, sweep1=None, acc=0.0, close=None, h=None, sweep2=None, gro
     c = Canvas(H)
     c.text(M, 34, TITLE, "title", "semibold")
     c.text(c.w - M, 34, NOT_TO_SCALE, "label", "regular", "ink 2", "rs")
-    for x, s in zip((XA, XH, XS), t["heads"]):
+    for x, s, limit in zip((XA, XH, XS), t["heads"], (XH - 8, XS - 8, c.w - M)):
+        assert x + c.text_width(s, "label", "medium") <= limit, f"this head runs into the next: {s}"
         c.text(x, 62, s, "label", "medium")
     for x, s, anchor in zip((XA, XG + 8, XU + 8, XH, XS), t["over"], ("ls", "ms", "ms", "ls", "ls")):
         c.text(x, 84, s, "label", "regular", "ink 2", anchor)
@@ -184,6 +187,7 @@ def frame(d, caption, sweep1=None, acc=0.0, close=None, h=None, sweep2=None, gro
     assert len(caption) <= style.CAPTION_MAX, (len(caption), caption)
     c.text(M, H - 44, caption, "caption", "medium")
     c.text(M, H - 22, t["provenance"], "provenance", "regular", "ink 2")
+    assert M + c.text_width(t["provenance"], "provenance") <= style.WIDTH - M, "the provenance line is too long"
     return c
 
 

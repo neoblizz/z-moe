@@ -15,19 +15,18 @@ from engine import Canvas, quantize
 
 CSV = os.path.join(style.HERE, "..", "..", "results", "decode_account.csv")
 TERMS = [  # (term in the file, its name in the frame), in the order of the account
-    ("tail", "tail: device not full"),
-    ("start", "start: launch ramp, plan"),
-    ("extra_bytes", "extra bytes: slabs, x"),
-    ("gate_up_while_full", "gate and up, device full"),
-    ("down_while_full", "down, device full"),
+    ("tail", "tail (device not full)"),
+    ("start", "start (launch ramp, plan)"),
+    ("extra_bytes", "extra bytes (slabs, x)"),
+    ("gate_up_while_full", "gate and up (device full)"),
+    ("down_while_full", "down (device full)"),
     ("flag_wait_and_sums", "flag wait and sums"),
-    ("remainder", "remainder: launch, sync"),
+    ("remainder", "remainder (launch, sync)"),
 ]
 GAP_NAME = "gap to the baseline"
-TITLE = "Decode: the gap to the baseline, term by term"
+TITLE = "Breakdown of the gap to the baseline at decode"
 AXIS = "µs of the held call"
-CAPTION = "The tail is the largest term of the gap at {a} and {b} tokens."
-PROVENANCE = ("System B. Gap measured, held. Terms computed from stamped and counted runs, "
+PROVENANCE = ("System B. Gap measured in held runs. Terms computed from stamped and counted runs, "
               "as shares carried into the held call.")
 TICK = 25  # µs between two ticks
 
@@ -52,8 +51,6 @@ def data():
             x += at[p][term]
         out["at"][p] = {"terms": [at[p][t] for t, _ in TERMS], "bars": bars, "gap": at[p]["gap"],
                         "wins": at[p]["gap"] < 0}
-    lost = [p for p in points if not out["at"][p]["wins"]]
-    out["caption"] = CAPTION.format(a=tokens(lost[0]), b=tokens(lost[1]))
     return out
 
 
@@ -84,10 +81,10 @@ def check(d):
         lo = min(min(b) for b in d["at"][p]["bars"])
         hi = max(max(b) for b in d["at"][p]["bars"])
         allowed |= {float(t) for t in range(-10 * TICK, 10 * TICK, TICK) if lo - TICK < t < hi + TICK}
+    # the points with a gap above zero, whose panels are named by their tokens alone: the tail is their largest term
     lost = [p for p in d["points"] if us(p, "gap") > 0]
     assert [tokens(p) for p in lost] == [16, 64] and all(us(p, "tail") == max(us(p, t) for t, _ in TERMS) for p in lost)
-    assert d["caption"] == "The tail is the largest term of the gap at 16 and 64 tokens.", d["caption"]
-    assert len(d["caption"]) <= style.CAPTION_MAX
+    assert [p for p in d["points"] if not d["at"][p]["wins"]] == lost
     return allowed
 
 
@@ -96,7 +93,7 @@ M = style.MARGIN
 PX_US = 1.8  # shown px per µs, the same in the three panels
 X0, PANEL_GAP = 196, 26  # left edge of the first panel; surface between two panels
 Y0, BAR_H, PITCH = 86, 14, 22
-H = Y0 + PITCH * (len(TERMS) + 1) + 6 + 18 + 32 + 44
+H = Y0 + PITCH * (len(TERMS) + 1) + 6 + 18 + 32 + 22
 
 
 class Recording(Canvas):
@@ -112,13 +109,14 @@ class Recording(Canvas):
 
 
 def head(d, p):
-    return f"{tokens(p)} tokens" + (", which Z-MoE wins" if d["at"][p]["wins"] else "")
+    return f"{tokens(p)} tokens"
 
 
 def draw(d):
     c = Recording(H)
     c.text(M, 34, TITLE, "title", "semibold")
     for i, (_, name) in enumerate(TERMS):
+        assert M + c.text_width(name) <= X0 - 8, (name, "the term's name runs into the first panel")
         c.text(M, Y0 + PITCH * i + BAR_H / 2 - 1, name, "label", "regular", "ink 2", "lm")
     yg = Y0 + PITCH * len(TERMS)
     c.text(M, yg + BAR_H / 2 - 1, GAP_NAME, "label", "medium", "ink", "lm")
@@ -152,7 +150,6 @@ def draw(d):
             c.text(x(t), ya + 18, str(t).replace("-", "−"), "label", "regular", "ink 2", "ms")
         left = right + PANEL_GAP
     assert left - PANEL_GAP <= style.WIDTH - M, f"the panels end at {left - PANEL_GAP}"
-    c.text(M, H - 44, d["caption"], "caption", "medium")
     assert c.text_width(PROVENANCE, "provenance") <= style.WIDTH - 2 * M, "the provenance line is too long"
     c.text(M, H - 22, PROVENANCE, "provenance", "regular", "ink 2")
     return c
