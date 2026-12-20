@@ -121,7 +121,7 @@ def test_backoff_draws_are_private_to_the_process():
 
 # ------------------------------------------------------------------------------------------- 4. where finish() waits
 def test_backoff_is_reached_from_the_two_deadline_branches_only():
-    src = inspect.getsource(Z)
+    src = "".join(inspect.getsource(mod) for mod in (Z, *Z.PARTS))
     calls = [m.start() for m in re.finditer(r"(?<!def )\b_backoff\(", src)]
     fin = inspect.getsource(ZMoe.finish)
     assert len(calls) == 2 and fin.count("self._backoff(attempt)") == 2  # both in finish(), with the call's relaunch count

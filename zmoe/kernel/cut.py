@@ -1,4 +1,4 @@
-"""The cut of Z-MoE by work: pure integer arithmetic, shared by the plan kernel (kernel/zmoe.py emits the same
+"""The cut of Z-MoE by work: pure integer arithmetic, shared by the plan kernel (kernel/plan_kernels.py emits the same
 expressions on DSL values) and the host mirror below, which the tests compare with the device.  No flydsl import.
 
 Cost line.  A piece (u units of a tile with n real 16-row blocks) costs F(n) + u v(n) (F: the fixed part of a piece:
@@ -892,7 +892,7 @@ def hot_quot(c, k, BM, sel=lambda c, a, b: a if c else b, kc=int):
 
 
 def hot_aligned(nt, g, auto, U, cus, seam, sel=lambda c, a, b: a if c else b, k=int):
-    """The compute kernel's grid rule for a sorter plan of nt tiles of near-equal cost (kernel/zmoe.py: `al`; host
+    """The compute kernel's grid rule for a sorter plan of nt tiles of near-equal cost (kernel/compute.py: `al`; host
     mirror: grid_slices): the launch takes the aligned grid.  The kernel's own expressions, its division g // nt
     written as compares (kf >= 2^j: nt 2^j <= g; kf == 3: 3 nt <= g < 4 nt)."""
     kq = k(1)

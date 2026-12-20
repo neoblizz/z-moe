@@ -18,7 +18,7 @@ order; LDS stores and scalar-memory loads are NOT counted against n: the conserv
 pending).  `s_barrier` does not complete a read.
 
 Classes (from the instruction text alone, no addresses):
-  DMA     `nt`  : a weight / scale load into a ring slot (AUXW in kernel/zmoe.py = non-temporal);
+  DMA     `nt`  : a weight / scale load into a ring slot (AUXW in kernel/config.py = non-temporal);
           else  : an operand load into a chunk buffer (stage).
   read    operand: (MXFP4) `ds_read_b128` at an offset that is not a multiple of 1024 (the operand of sub-steps 1 .. 3
                    of a chunk: mi * 4096 + j * 256; ring fragments are at f * 1024, scales are b32), or

@@ -4,7 +4,10 @@
     guard.install()          # no argument, idempotent; needs FlyDSL, because it imports zmoe.kernel.zmoe
 
 install() wraps the three compile entry points of zmoe.kernel.zmoe: compile_zmoe, compile_plan_tail and
-compile_lock_sort.  A build starts at compile_zmoe: ZMoe asks it first, before any plan kernel.  The first time
+compile_lock_sort.  A caller finds an entry point in the module it is written in, so install() puts the same guarded
+function into zmoe.kernel.zmoe and into every module of its PARTS that holds the name (compute.py and plan_kernels.py,
+where the three are defined and where compile_plan_tail asks for compile_lock_sort).  A build starts at compile_zmoe:
+ZMoe asks it first, before any plan kernel.  The first time
 compile_zmoe is asked for a configuration, the guard compiles the kernels of that build WITHOUT launching them
 (compile_only: the compute kernel and the plan kernels) and has FlyDSL write their final ISA into a private temporary
 directory.  It reads every listing with the miscompile detector (halfcopy.py), one function at a time, and with the
@@ -201,13 +204,25 @@ def _guarded(mod, orig, trigger):
     return entry
 
 
+def _holders(mod):
+    """Return the pairs (module, entry point) at which a caller can find an entry point of the kernel module `mod`.
+    The module itself holds all three, and a module of its PARTS counts for every entry point it holds."""
+    parts = getattr(mod, "PARTS", ())
+    return [(mod, name) for name in ENTRY_POINTS] + [(m, name) for m in parts for name in ENTRY_POINTS if hasattr(m, name)]
+
+
 def wrap(mod):
-    """install() for a given kernel module: replace its compile entry points by guarded ones.  Idempotent."""
-    for name in ENTRY_POINTS:
-        fn = getattr(mod, name)
+    """install() for a given kernel module: replace its compile entry points by guarded ones.  A name is replaced in
+    the module and in every module of its PARTS that holds it, and the modules that hold one function get one guarded
+    function.  Idempotent."""
+    made = {}
+    for m, name in _holders(mod):
+        fn = getattr(m, name)
         if not getattr(fn, "_zmoe_guard", False):
-            _orig.append((mod, name, fn))
-            setattr(mod, name, _guarded(mod, fn, name == TRIGGER))
+            if (name, id(fn)) not in made:
+                made[name, id(fn)] = _guarded(mod, fn, name == TRIGGER)
+            _orig.append((m, name, fn))
+            setattr(m, name, made[name, id(fn)])
 
 
 def install():
@@ -218,9 +233,10 @@ def install():
 
 
 def installed():
-    """install() has been called and is in effect (False where the kernel module was never imported)."""
+    """install() has been called and is in effect in every module that holds an entry point (False where the kernel
+    module was never imported)."""
     mod = sys.modules.get("zmoe.kernel.zmoe")
-    return mod is not None and all(getattr(getattr(mod, name, None), "_zmoe_guard", False) for name in ENTRY_POINTS)
+    return mod is not None and all(getattr(getattr(m, name, None), "_zmoe_guard", False) for m, name in _holders(mod))
 
 
 def uninstall():

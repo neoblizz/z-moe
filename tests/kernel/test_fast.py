@@ -116,7 +116,7 @@ def test_preset_per_build():
     p = Z.ZMoeConfig(7168, 2048, 256, 8, 16, "fp4", fast=True)  # positional arguments are named arguments
     assert levers(p) == PRESET["fp4", 16] and levers(Z.ZMoeConfig(7168, 2048, 256, 8, 16, "bf16", fast=True)) == ()
     # the build functions read the existing fields only: `fast` is read in ONE place of the kernel module, the preset
-    reads = [n for n in ast.walk(ast.parse(inspect.getsource(Z))) if isinstance(n, ast.Attribute) and n.attr == "fast"]
+    reads = [n for mod in (Z, *Z.PARTS) for n in ast.walk(ast.parse(inspect.getsource(mod))) if isinstance(n, ast.Attribute) and n.attr == "fast"]
     assert len(reads) == 1 and "self.fast" in inspect.getsource(Z.ZMoeConfig._fast_fields)
     # other shapes: by the build's structure, never an assertion the plain build does not have
     for sh in (dict(H=256, I=512, E=128, K=8), dict(H=7168, I=256, E=256, K=8), dict(H=1536, I=384, E=16, K=4), dict(H=512, I=1024, E=160, K=4), dict(H=2048, I=768, E=128, K=8)):

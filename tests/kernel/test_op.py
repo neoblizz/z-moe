@@ -44,7 +44,7 @@ def test_tile_height_closed_form():
 
 
 def test_production_modules_read_no_environment_and_have_no_build_switches():
-    for mod in (Z, ZC, ZO):
+    for mod in (Z, *Z.PARTS, ZC, ZO):
         src = inspect.getsource(mod)
         assert not re.search(r"\benviron\b|\bgetenv\b|^import os|^from os", src, re.M), mod.__name__
         assert "ZMOE_ABL" not in src and not re.search(r"\bABL\b|\bSNAP_F\b", src), mod.__name__

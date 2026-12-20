@@ -178,6 +178,32 @@ def test_skip_switch_and_idempotence(stand_in, monkeypatch):
         stand_in.compile_zmoe(_Cfg("miscompiled"))
 
 
+def test_guard_wraps_an_entry_point_in_every_module_that_holds_it(stand_in, monkeypatch):
+    # The kernel is several modules (PARTS), and a caller finds an entry point in the module it is written in.
+    guard.uninstall()
+    own = stand_in.compile_lock_sort
+    part = types.SimpleNamespace(__name__="part", compile_lock_sort=own)
+    part.launcher = lambda cfg: part.compile_lock_sort(cfg)  # A function of the part finds the name in the part.
+    stand_in.PARTS = (types.SimpleNamespace(__name__="holds none"), part)
+    monkeypatch.setitem(sys.modules, "zmoe.kernel.zmoe", stand_in)
+    assert not guard.installed()
+    guard.wrap(stand_in)
+    guard.wrap(stand_in)  # A second call changes nothing.
+    assert part.compile_lock_sort is stand_in.compile_lock_sort is not own and guard.installed()  # Both hold one guarded function.
+    cfg = _Cfg("miscompiled")
+    assert part.launcher(cfg) == "lock" and guard.verdicts == {}  # Only compile_zmoe starts a check.
+    with pytest.raises(RuntimeError, match="is not launched"):
+        stand_in.compile_zmoe(cfg)
+    with pytest.raises(RuntimeError, match="is not launched"):
+        part.launcher(cfg)  # The request is refused inside the part too.
+    part.compile_lock_sort = own  # The part holds the kernel's own function again, so the guard is not in effect.
+    assert not guard.installed()
+    guard.wrap(stand_in)
+    assert guard.installed() and part.compile_lock_sort is not own
+    guard.uninstall()
+    assert part.compile_lock_sort is own and stand_in.compile_lock_sort is own
+
+
 def test_rule_r2_only_on_the_compute_kernel_of_an_mxfp4_build(tmp_path):
     # a load into a chunk buffer (no `nt`) with an operand read pending: R2 for an MXFP4 compute kernel, nothing else
     body = ("\tds_read_b128 v[1:4], v0 offset:256\n\tbuffer_load_dword v5, s[4:7], 0 lds\n\ts_waitcnt lgkmcnt(0)\n"
