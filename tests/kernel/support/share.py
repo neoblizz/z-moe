@@ -1,9 +1,10 @@
-"""One process of a two-process run on a shared GPU; pair.sh starts two of them.
+"""This script is one process of a two-process run on a shared GPU, and pair.sh starts two of them.
 
     python share.py zmoe --tag A --cases 64:uniform:256,1024:balanced:None --N 100 [--kw share_n=2,...]
     python share.py idle --tag B                      # no partner: process A runs alone
 
-Role zmoe, per case (M:routing:g[:bm]): N launches alternating two inputs, y prefilled with NaN.  Reported:
+In the role zmoe the script makes N launches per case (M:routing:g[:bm]), alternating two inputs, with y
+prefilled with NaN.  It reports:
   ok        launches whose y is bit-equal to the first y of the same input (the first is checked against PyTorch)
   mism      launches with status 0 whose bits differ (a wrong output that nothing reports), with n_bad, NaN and rows
   retries   relaunches after a flag-wait deadline that the op did by itself (y is then correct)

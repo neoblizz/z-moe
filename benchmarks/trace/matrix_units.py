@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""When is each matrix unit busy? Read it from a thread trace.
+"""This script reads from a thread trace when each matrix unit is busy.
 
-What it shows. A compute unit of the MI355X has four SIMDs, each with one matrix unit, and a matrix unit accepts one
-matrix instruction (MFMA) per 16 clock ticks. This script reads the export of one traced launch and prints, per
-traced compute unit, how many matrix instructions its matrix units issued and for what share of the time they were
-busy. That share is the number we compare kernels by: a wavefront that is stalled behind another wavefront's matrix
+A compute unit of the MI355X has four SIMDs, each with one matrix unit, and a matrix unit accepts one matrix
+instruction (MFMA) per 16 clock ticks. The script reads the export of one traced launch and prints, per traced
+compute unit, how many matrix instructions its matrix units issued and for what share of the time they were busy.
+We compare kernels by that share, because a wavefront that is stalled behind another wavefront's matrix
 instruction looks idle in a trace viewer while the matrix unit works the whole time.
 
-The rule. An instruction record of the export is [start, category, stall, duration, row]. A matrix instruction is
-issued at start + stall, and its matrix unit is busy for the 16 ticks from there. All wavefronts of one SIMD are
-merged. Ticks become microseconds through the two rows of realtime.json of that shader engine, read as (tick, stamp
-in 10 ns). Without that file of the export the script stops: it has no tick scale of its own.
+The script applies one rule to the trace. An instruction record of the export is
+[start, category, stall, duration, row]. A matrix instruction is issued at start + stall, and its matrix unit is
+busy for the 16 ticks from there. All wavefronts of one SIMD are merged. Ticks become microseconds through the two
+rows of realtime.json of that shader engine, read as (tick, stamp in 10 ns). Without that file of the export the
+script stops, because it has no tick scale of its own.
 
-Input: a directory `ui_output_agent_*_dispatch_*` that trace/capture.sh wrote (code.json, realtime.json and one
-file per wavefront). Needs numpy and nothing else; no GPU.
-Time: about 1 minute per GB of export on one core.
+The input is a directory `ui_output_agent_*_dispatch_*` that trace/capture.sh wrote (code.json, realtime.json and
+one file per wavefront). The script needs numpy and nothing else, and it runs without a GPU.
+A run takes about 1 minute per GB of export on one core.
 
     python benchmarks/trace/matrix_units.py out/att/ui_output_agent_1234_dispatch_9 --npz units.npz
 

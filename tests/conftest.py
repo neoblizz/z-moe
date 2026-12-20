@@ -1,9 +1,10 @@
-"""Two tiers of tests.
+"""This file sets up the two tiers of tests.
 
-The CPU tier runs on any machine with torch: `pytest -m "not gpu"`. Tests marked `gpu` launch the
-kernel; they are skipped, with the reason, where `zmoe.kernel_available()` says it cannot run.
-A run that skipped them says so in one line at its end, also with `-q`: a device run in which
-torch saw no GPU would otherwise end green without having launched anything.
+The CPU tier runs on any machine with torch and is selected with `pytest -m "not gpu"`. Tests
+marked `gpu` launch the kernel, and they are skipped, with the reason, where
+`zmoe.kernel_available()` says that the kernel cannot run. A run that skipped them says so in one
+line at its end, also with `-q`, because a device run in which torch saw no GPU would otherwise
+end green without having launched anything.
 """
 
 import pytest

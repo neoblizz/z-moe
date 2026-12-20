@@ -1,4 +1,4 @@
-"""The layout of the fp32 partial outputs (ZMoeConfig.slab_blk).
+"""Tests of ZMoeConfig.slab_blk, the layout of the fp32 partial outputs.
 
 slab_blk = True lays the slab out in row records of 128 B and lets the two stores of a pair of column blocks
 carry rows 0 to 7 and rows 8 to 15 of both blocks.  The bits of y do not change.  One test runs only with

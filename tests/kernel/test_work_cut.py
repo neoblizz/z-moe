@@ -1,8 +1,9 @@
-"""The work-based cut of the plan kernel (zmoe/kernel/cut.py).
+"""Tests of the work-based cut of the plan kernel (zmoe/kernel/cut.py).
 
-  1. Host: the closed form gives every unit to one rank, the cuts are monotone, and the (first writer, writers) of
-     every tile are the ranks that hold a unit of it, for any grid and any snap constants.
-  2. Device: the plan kernel's table equals the host mirror, word for word.
+  1. On the host the closed form gives every unit to one rank, the cuts are monotone, and the
+     (first writer, writers) of every tile are the ranks that hold a unit of it, for any grid and
+     any snap constants.
+  2. On the device the plan kernel's table equals the host mirror, word for word.
   3. The result matches the reference for g in {1, 2, 7, 64, 255, 256, 257} on routings that reach every case of
      the rule: more tiles than ranks, fewer tiles than ranks, one huge expert, replayed routing, all tiles equal.
 

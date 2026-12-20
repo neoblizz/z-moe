@@ -1,18 +1,19 @@
-"""Read a plan: which workgroup owns which units.
+"""This example prints two small plans and shows which workgroup owns which units.
 
-Two small plans, printed as one lane per workgroup.  They are the two examples every figure of this
-repository uses, and they need no GPU: zmoe.plan is the kernel's arithmetic on the host.
+Both plans are printed as one lane per workgroup.  They are the two examples that every figure of this
+repository uses, and they need no GPU, because zmoe.plan is the kernel's arithmetic on the host.
 
-1. Six tiles that cost differently.  A tile is one expert and a block of its token rows; only its real 16-row
-   blocks are computed, so a tile with 4 blocks costs more than a tile with 1.  Handing out whole tiles in turn
-   leaves one workgroup with 75 cost blocks and another with 32.  The cut by work gives every rank 52 to 54:
-   it lays the tiles on a cost line, takes the ideal cut of every rank and moves it to a tile boundary when
-   that is nearer than a seam is worth.  Cost blocks are the planner's unit (a tile of one real block is 32);
-   a tile that is cut counts by its units.
+1. The first plan has six tiles that cost differently.  A tile is one expert and a block of its token rows.
+   Only its real 16-row blocks are computed, so a tile with 4 blocks costs more than a tile with 1.  Handing
+   out whole tiles in turn leaves one workgroup with 75 cost blocks and another with 32.  The cut by work gives
+   every rank 52 to 54.  It lays the tiles on a cost line, takes the ideal cut of every rank and moves it to a
+   tile boundary when that is nearer than a seam is worth.  Cost blocks are the planner's unit (a tile of one
+   real block is 32), and a tile that is cut counts by its units.
 
-2. One token and its eight experts on six workgroups.  The eight tiles cost the same, so rank w owns the units
-   [w T // 6, (w + 1) T // 6) of the T = 256 units.  Four tiles are cut and have two writers; each piece writes
-   its own slab at index tile + rank, and six reducers sum the 12 slabs into the 224 lines of y.
+2. The second plan has one token and its eight experts on six workgroups.  The eight tiles cost the same, so
+   rank w owns the units [w T // 6, (w + 1) T // 6) of the T = 256 units.  Four tiles are cut and have two
+   writers.  Each piece writes its own slab at index tile + rank, and six reducers sum the 12 slabs into the
+   224 lines of y.
 
     python examples/04_read_a_plan.py
 

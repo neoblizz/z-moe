@@ -1,4 +1,4 @@
-"""ZMoeConfig.dpu: the down phase of a small piece as one chain, for more than one unit.
+"""Tests of ZMoeConfig.dpu, which runs the down phase of a small piece as one chain for more than one unit.
 
 With dpu = 4, a piece of 2 or 4 units of a direct-plan call that starts at a multiple of its size takes its
 gate / up pass and then the K steps of its column passes in a straight line, with nothing in LDS.  dpu = 0 switches

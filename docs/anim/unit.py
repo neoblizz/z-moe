@@ -1,9 +1,10 @@
-"""unit.gif: one piece computes gate and up for its own neurons, keeps h, and spends it in the down projection.
+"""This script draws unit.gif, in which one piece computes gate and up for its own neurons, keeps h and uses it
+in the down projection.
 
     PYTHONPATH=. python3 docs/anim/unit.py [--review DIR]
 
-Every number in a frame comes from data(), which asks the planner and reads results/; check() recomputes them
-and stops on a difference.
+Every number in a frame comes from data(), which asks the planner and reads the results/ directory.  check()
+recomputes the numbers and stops on a difference.
 """
 
 import csv
@@ -64,7 +65,7 @@ def data():
 
 
 def check(d):
-    """Every number of a frame against the planner and the files it comes from."""
+    """Check every number of a frame against the planner and the files it comes from."""
     p, n, seg, t = d["plan"], d["n"], d["seg"], d["text"]
     assert p.workers == GRID and all(p.pieces(w) == [(w, 0, p.U)] for w in range(GRID))  # one whole tile each
     assert len(p.tiles) == EXPERTS and all(rows == 128 for _, rows in p.tiles)
@@ -105,13 +106,13 @@ CLOSE, HOP_MS = 5, 160
 
 
 def cells(c, x, y, n, pitch, h, filled, on, off="hairline"):
-    """n cells in a row; the first `filled` of them in the role `on`."""
+    """n cells in a row, the first `filled` of them in the role `on`."""
     for i in range(n):
         c.rect(x + pitch * i, y, pitch - 0.5, h, on if i < filled else off)
 
 
 def level(c, x, y, n, pitch, share, role):
-    """n columns that fill from the floor up: an accumulator."""
+    """An accumulator, n columns that fill from the floor up."""
     cells(c, x, y, n, pitch, ROW_H, 0, role)
     full = round(ROW_H * share * 2) / 2
     for i in range(n):
@@ -120,11 +121,17 @@ def level(c, x, y, n, pitch, share, role):
 
 def frame(d, caption, sweep1=None, acc=0.0, close=None, h=None, sweep2=None, grow=0.0, stored=None, mark=None,
           k_of_h=True, cursor=0):
-    """One frame.  sweep1, sweep2: K steps of gate and up, of down that are read (None: all); cursor: 1 or 2,
-    the sweep that shows its K cursor;
-    acc: how full the two accumulators are; close: how far they are on their way into h (0..1); h: unit columns
-    of h that are filled; grow: how full the group of output columns after the stored ones is; stored: groups
-    in the slab; mark: the pass that is lifted in the strip, as (kind, number); k_of_h: h is named as K."""
+    """Draw one frame.
+
+    sweep1, sweep2: the K steps of gate and up, and of down, that are read.  With None, all are read.
+    cursor: 1 or 2, the sweep that shows its K cursor.
+    acc: how full the two accumulators are.
+    close: how far the accumulators are on their way into h (0..1).
+    h: the unit columns of h that are filled.
+    grow: how full the group of output columns after the stored ones is.
+    stored: the groups in the slab.
+    mark: the pass that is lifted in the strip, as (kind, number).
+    k_of_h: h is named as K."""
     n, t = d["n"], d["text"]
     h = n["units"] if h is None else h
     stored = n["dp"] if stored is None else stored

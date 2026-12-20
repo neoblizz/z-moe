@@ -1,7 +1,8 @@
-"""Three features of the compute kernel together: the sweep schedule, the slab layout and the column frontier.
+"""Tests of three features of the compute kernel together, namely the sweep schedule, the slab layout and the
+column frontier.
 
-The bits of y on DeepSeek-V3, a soak on a middle shape and the epoch wrap.  Two tests run only with
-ZMOE_ISA_GUARD=1.
+The tests cover the bits of y on DeepSeek-V3, a soak on a middle shape and the epoch wrap.  Two tests run
+only with ZMOE_ISA_GUARD=1.
 
     python -m pytest tests/kernel/test_schedule_slab_frontier.py
 """

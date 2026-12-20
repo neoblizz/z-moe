@@ -1,4 +1,4 @@
-"""The device plan of a lock_on build against the host mirror, word for word.
+"""This module compares the device plan of a lock_on build with the host mirror, word for word.
 
 lock_compare(op, topk_ids, topk_w, mask, g) reads back, after op.plan(...), everything the lock sorter and the plan
 tail wrote (row count, the rule's words, sorted ids / weights / tile experts, route -> row table, cut table header,

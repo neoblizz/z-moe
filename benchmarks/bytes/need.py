@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The bytes a call needs and the bytes its loops issue, by arithmetic.
+"""This script computes by arithmetic the bytes a call needs and the bytes its loops issue.
 
-What it shows. Three computed figures per call, to put next to the counted bytes:
+The script shows three computed figures per call, to put next to the counted bytes:
 
     floor   the same for every kernel at a point: the weights of the active experts once, x once (M x H x 2), y once
     need    every byte once per reader: the weights of every tile (Z-MoE) or row block (baseline) once, the x rows
@@ -12,7 +12,7 @@ What it shows. Three computed figures per call, to put next to the counted bytes
             workgroups. issue >= need. What the L2 serves of the difference never reaches memory, so a counted
             value lies between need and issue unless the kernel fetches more than it uses.
 
-Z-MoE (H 7168, I 2048; MXFP4 is 0.5 B a weight and 1 scale byte per 32):
+Z-MoE, with H 7168 and I 2048 (MXFP4 is 0.5 B a weight and 1 scale byte per 32):
     tile = (expert, BM rows); piece = the units [a, b) of a tile on one workgroup, n = b - a
     weights   every unit of every tile once: tiles x (w1 + s1 + w2 + s2) bytes of an expert
     x         rows x H x 2 per piece; issue: times the gate and up passes of the piece (`gpasses`)
@@ -28,8 +28,8 @@ Baseline (a row block = BM sorted rows of one expert):
                     adds rows x tile_n x 2 into y with an atomic add (the line is read, then written back)
     sorter          fills y with zeros (M x H x 2) and writes the sorted rows
 
-Input: the json files that parse.py wrote for counter runs of drv.py; their `runs` records carry the rows per
-expert of the input, the build and the plan. Needs Python only; no GPU. Time: seconds.
+The inputs are the json files that parse.py wrote for counter runs of drv.py. Their `runs` records carry the rows
+per expert of the input, the build and the plan. The script needs Python only and no GPU, and it runs in seconds.
 
     python benchmarks/bytes/need.py out/z_r.json out/b_r.json --json out/need.json
 """
@@ -39,8 +39,8 @@ import sys
 
 
 def gpasses(n, sizes):
-    """Gate and up passes of a piece of n units, as the kernel chains them: full passes of sizes[0], a borrow for
-    6 + 2, then one masked pass (sizes 8, 4, 2, 1) or the binary remainder."""
+    """Gate and up passes of a piece of n units, as the kernel chains them. The chain is full passes of
+    sizes[0], a borrow for 6 + 2, and then one masked pass (sizes 8, 4, 2, 1) or the binary remainder."""
     sizes = tuple(sizes)
     top = sizes[0]
     mask = sizes == (8, 4, 2, 1)
@@ -59,7 +59,8 @@ def gpasses(n, sizes):
 
 
 def tiles_of(counts, BM):
-    """Rows of every tile or row block: experts in id order, an expert's rows in blocks of BM, the last one short."""
+    """Rows of every tile or row block. The experts come in id order, and an expert's rows are cut into blocks of
+    BM with the last one short."""
     out = []
     for r in counts:
         while r > 0:

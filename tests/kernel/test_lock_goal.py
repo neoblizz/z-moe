@@ -1,8 +1,8 @@
-"""lock_on against the rows of the goal matrix with replayed prefill routing.
+"""Tests of lock_on against the rows of the goal matrix with replayed prefill routing.
 
-The build with every default plus lock_on=True goes through those rows by the matrix's own code (goal_matrix.run:
-the same inputs, grids g in {1, 2, 7, 64, 255, 256, 257}, each call into a NaN-filled y) and the matrix's own
-rule.
+The build with every default plus lock_on=True goes through those rows by the matrix's own code and by the
+matrix's own rule.  The code is goal_matrix.run, which uses the same inputs and the grids g in
+{1, 2, 7, 64, 255, 256, 257} and makes each call into a NaN-filled y.
 
     python -m pytest tests/kernel/test_lock_goal.py
 """

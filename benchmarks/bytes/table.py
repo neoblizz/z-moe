@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""The byte tables: counted bytes per call and kernel next to the bytes the call needs.
+"""This script writes the byte tables, with the counted bytes per call and kernel next to the bytes the call needs.
 
-What it shows. Four tables in Markdown:
+The script produces four tables in Markdown:
 
     T1  per point and kernel: bytes between the L2 and memory in one call, the bytes the call needs, the L2 hit rate
     T2  Z-MoE against the baseline: bytes per call and time per call
     T3  the bytes a call needs, by part (weights, x, h, partial outputs, y, plan), next to the count
     T4  what arrives at the L2 against what it fetches from memory: the repeated reads the L2 absorbs
 
-Inputs, all in one directory:
+Its inputs are all in one directory:
 
     {z,f,b}_{r,w,q}.json   parse.py --json of the counter runs of drv.py: z = Z-MoE default, f = Z-MoE fast,
                            b = the baseline; r = read requests of the L2 to memory by size (TCC_EA0_RDREQ_sum and
@@ -22,7 +22,7 @@ Counted values times request sizes are measured: read bytes = 128 RDREQ_128B + 6
 bytes = 64 WRREQ_64B + 32 (WRREQ - WRREQ_64B) (the sizes are those of `rocprofv3 -L` and of cal.py). L2 hit rate =
 HIT / (HIT + MISS). Bytes that arrive at the L2 = 32 READ_SECTORS and 32 WRITE_SECTORS. need and issue are computed.
 
-Needs Python only; no GPU. Time: seconds.
+The script needs Python only and no GPU, and it runs in seconds.
 
     python benchmarks/bytes/table.py out --held held.json --out out/tables.md
 """

@@ -1,9 +1,9 @@
-"""ZMoeConfig.nla: the one-unit remainder sweep of one-block tiles loads further ahead.
+"""Tests of ZMoeConfig.nla, with which the one-unit remainder sweep of one-block tiles loads further ahead.
 
 With nla = "gate1" a build holds a second chain whose one-unit sweep has a deeper ring, and a call takes that chain
 when every rank holds at most one unit.  The loads, their K order and the sums are the same, so the output has the
 bits of the build without it.  The tests check where the flag applies, the bits, and that the calls hold both
-kinds, with the gate taken and not taken.
+kinds, those that take the gate and those that do not.
 
     python -m pytest tests/kernel/test_narrow_pass_lookahead.py
 """

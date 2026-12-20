@@ -1,9 +1,9 @@
-"""ZMoeConfig.plan_one: the sorter and the plan tail as one launch.
+"""Tests of ZMoeConfig.plan_one, which runs the sorter and the plan tail as one launch.
 
   1. A build it does not apply to (more experts than compute units, share_n > 1, dup_check off) plans as before.
   2. Every buffer the plan leaves equals the one of the sorter and the plan tail, whole buffer against whole
      buffer, for distinct expert ids: routings, expert masks, grids, tile heights.
-  3. y has the same bits; a flag wait that gives up falls back to the sorter path; duplicate ids are handled.
+  3. y has the same bits, a flag wait that gives up falls back to the sorter path and duplicate ids are handled.
 Every kernel built here goes through the miscompile detector before it is launched.
 
     python -m pytest tests/kernel/test_plan_one.py

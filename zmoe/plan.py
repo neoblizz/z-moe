@@ -1,15 +1,16 @@
-"""The plan of a call, computed on the host with the kernel's own arithmetic.
+"""This module computes the plan of a call on the host with the kernel's own arithmetic.
 
-A call routes each of M tokens to K of E experts.  The kernel sorts the routes by expert and works on tiles: a
-tile is one expert and a block of up to `bm` of its token rows.  A unit is 64 neurons of one tile, so a tile has
-U = I / 64 units, and the work line is the units of all tiles in tile order: T = tiles x U.  A grid of g
-workgroups cuts the work line into contiguous ranges, one per rank (a rank is a workgroup's position on the
-line).  The units of one tile that one rank owns are a piece.  Every piece writes a slab, its private partial
-output, at index tile + rank.  The last workgroups of the grid are the reducers: they sum the slabs into y.
+A call routes each of M tokens to K of E experts.  The kernel sorts the routes by expert and works on tiles.
+A tile is one expert and a block of up to `bm` of its token rows.  A unit is 64 neurons of one tile, so a
+tile has U = I / 64 units.  The work line is the units of all tiles in tile order, and it has T = tiles x U
+units.  A grid of g workgroups cuts the work line into contiguous ranges, one per rank (a rank is a
+workgroup's position on the line).  The units of one tile that one rank owns are a piece.  Every piece writes
+a slab, its private partial output, at index tile + rank.  The last workgroups of the grid are the reducers,
+which sum the slabs into y.
 
 A call gets one of three cuts (docs/02-the-idea.md walks through them):
 
-  aligned      Only where the kernel chooses the grid itself (g=None: 256 workgroups).  Every tile is cut into
+  aligned      Only where the kernel chooses the grid itself (g=None, 256 workgroups).  Every tile is cut into
                k equal slices and each slice is one workgroup, so no workgroup crosses a tile boundary.  The
                test is grid_slices(), with the fitted constant SEAM = 24.
   equal-unit   Rank w owns the units [w T // n, (w + 1) T // n) on n = min(g, T) ranks.
@@ -18,9 +19,10 @@ A call gets one of three cuts (docs/02-the-idea.md walks through them):
                (zmoe.kernel.cut.cut_table with the production cost model).
 
 This module needs no GPU and no FlyDSL.  zmoe.kernel.cut is integer arithmetic that the kernel shares with the
-host, and the closed forms below are those of the kernel (zmoe/kernel/zmoe.py, config.py and op.py); tests/test_plan_on_device.py compares
-the two on the device.  It plans the default build without an expert mask.  The fast variant cuts some calls
-of 16-row and 64-row tiles another way (docs/03-the-kernel.md), which is not planned here.
+host, and the closed forms below are those of the kernel (zmoe/kernel/zmoe.py, config.py and op.py).
+tests/test_plan_on_device.py compares the two on the device.  The module plans the default build without an
+expert mask.  The fast variant cuts some calls of 16-row and 64-row tiles another way (docs/03-the-kernel.md),
+which is not planned here.
 
     >>> from zmoe.plan import plan
     >>> p = plan([1] * 8, M=1, K=8, g=6)       # one token and its eight experts on six workgroups
@@ -29,7 +31,7 @@ of 16-row and 64-row tiles another way (docs/03-the-kernel.md), which is not pla
     >>> p.pieces(1)                            # (tile, first unit, end unit)
     [(1, 10, 32), (2, 0, 21)]
 
-print(p) shows the plan as one lane per workgroup; examples/04_read_a_plan.py reads two plans that way.
+print(p) shows the plan as one lane per workgroup, and examples/04_read_a_plan.py reads two plans that way.
 """
 
 from __future__ import annotations
@@ -46,10 +48,11 @@ SEAM = 24  # the grid rule's constant: the price of crossing a tile boundary, in
 
 
 def tile_height(M, K, E, top=128, cus=CUS):
-    """Rows of a tile: the smallest power of two >= 2 M K / max(E, cus), in [16, top].
+    """The tile height in rows is the smallest power of two >= 2 M K / max(E, cus), limited to [16, top].
 
-    That is twice the mean rows of an expert, so under near-uniform routing every expert still fits one tile.
-    top is the tallest tile a build has: 128 rows with MXFP4 weights, 64 with bf16 weights."""
+    That is twice the mean number of rows of an expert, so under near-uniform routing every expert
+    still fits in one tile.  top is the tallest tile a build has, which is 128 rows with MXFP4 weights
+    and 64 with bf16 weights."""
     bm, d = 16, max(E, cus)
     while bm < top and bm * d < 2 * M * K:
         bm *= 2
@@ -57,23 +60,23 @@ def tile_height(M, K, E, top=128, cus=CUS):
 
 
 def plans_itself(M, K, E, bm):
-    """True where the compute kernel plans the call by itself from the top-k ids (the direct plan: one launch).
+    """True where the compute kernel plans the call by itself from the top-k ids (the direct plan, one launch).
 
-    There are two direct plans.  The route plan takes up to 16 tokens and 256 routes, the token plan up to 256
-    tokens, 256 experts and 8 experts per token: a route, a token or an expert occupies one of the 256 threads
-    of a workgroup.  Any other call has its rows sorted and its cut written by a plan kernel first (the sorter
-    plan: two launches)."""
+    There are two direct plans.  The route plan takes up to 16 tokens and 256 routes.  The token plan takes
+    up to 256 tokens, 256 experts and 8 experts per token.  In these plans a route, a token or an expert
+    occupies one of the 256 threads of a workgroup.  Any other call has its rows sorted and its cut written
+    by a plan kernel first (the sorter plan, two launches)."""
     route = bm == 16 and M <= 16 and M * K <= 256 and E <= 1024
     token = bm <= 64 and M <= 256 and E <= 256 and K <= 8
     return route or token
 
 
 def grid_slices(tiles, U, g, cus=CUS, seam=SEAM):
-    """The grid rule: the equal slices k every tile is cut into, or 0 where the grid is not aligned.
+    """The grid rule gives the number k of equal slices of every tile, or 0 where the grid is not aligned.
 
     k is the largest power of two that g // tiles holds (3 where g // tiles is 3), and tiles x k workgroups
     work.  The rule prices the workgroups without work against the cuts inside a tile (338 and 662 are fitted
-    constants, a cut inside a tile costs `seam` tile-times).  It aligns iff
+    constants, and a cut inside a tile costs `seam` tile-times).  It aligns iff
     tiles (cus - tiles k) 338 < seam (662 cus + 338 tiles k)."""
     room, k = g // max(tiles, 1), 1
     for j in range(1, U.bit_length()):
@@ -88,7 +91,7 @@ def grid_slices(tiles, U, g, cus=CUS, seam=SEAM):
 def xcd_rank(i, n, xcds=XCDS):
     """Launch id i of n working workgroups -> its rank.
 
-    Launch ids go to the XCDs round-robin: launch id i runs on XCD i % 8.  The ranks of one XCD are
+    Launch ids go to the XCDs round-robin, with launch id i on XCD i % 8.  The ranks of one XCD are
     consecutive, so two neighbors on the work line usually sit on one XCD and share its cache."""
     x = i % xcds
     return x * (n // xcds) + min(x, n % xcds) + i // xcds
@@ -97,14 +100,15 @@ def xcd_rank(i, n, xcds=XCDS):
 def lay(rows, bm, even=False):
     """Rows per expert -> (expert, rows) of every tile, in expert order.
 
-    An expert with r rows has ceil(r / bm) tiles: full ones and a rest.  even: its rows are dealt evenly over
-    those tiles (66 rows are 33 + 33, where the sorter lays 64 + 2), so that they sweep in step."""
+    An expert with r rows has ceil(r / bm) tiles, which are full tiles and a rest.  If even is true, its
+    rows are dealt evenly over those tiles (66 rows are 33 + 33, where the sorter lays 64 + 2), so that
+    the tiles sweep in step."""
     return [(e, r) for e, n in enumerate(rows) if n > 0 for r in zc.hot_rows(n, bm, even)]
 
 
 @dataclass(frozen=True)
 class Plan:
-    """The plan of one call.  plan() and plan_topk() make it; print() shows one lane per workgroup."""
+    """The plan of one call, made by plan() and plan_topk().  print() shows one lane per workgroup."""
 
     tiles: tuple  # (expert, rows) of every tile, in the order of the work line
     bm: int  # tile height: rows of a full tile
@@ -125,7 +129,7 @@ class Plan:
 
     @property
     def workers(self):
-        """Ranks of the cut.  They are the first `workers` launch ids; the other workgroups own no unit."""
+        """Ranks of the cut, held by the first `workers` launch ids.  The other workgroups own no unit."""
         return len(self.cut) - 1
 
     @property
@@ -135,7 +139,7 @@ class Plan:
 
     @cached_property
     def tile_cost(self):
-        """Cost of every tile in the planner's cost blocks (a tile of one real block: 32)."""
+        """Cost of every tile in the planner's cost blocks (32 if it has one real block)."""
         m = zc.model(self.H, 0, self.bm // 16)
         return tuple(zc.cost_blocks(n, self.U, m) for n in self.blocks)
 
@@ -161,7 +165,7 @@ class Plan:
         return out
 
     def schedule(self):
-        """Per launch id: (rank, pieces).  A workgroup without work is (launch id, [])."""
+        """(rank, pieces) per launch id.  A workgroup without work is (launch id, [])."""
         ranks = [xcd_rank(i, self.workers) for i in range(self.workers)]
         return [(w, self.pieces(w)) for w in ranks] + [(i, []) for i in range(self.workers, self.g)]
 
@@ -176,7 +180,7 @@ class Plan:
 
     @cached_property
     def slabs(self):
-        """Slabs the call writes: one per piece."""
+        """Slabs the call writes, one per piece."""
         return sum(len(self.pieces(w)) for w in range(self.workers))
 
     @property
@@ -185,7 +189,7 @@ class Plan:
         return self.slabs - len(self.tiles)
 
     def cost(self, w):
-        """Work of rank w in cost blocks; a tile that is cut counts by its units."""
+        """Work of rank w in cost blocks.  A cut tile counts by its units."""
         return sum(self.tile_cost[t] * (b - a) for t, a, b in self.pieces(w)) / self.U
 
     @cached_property
@@ -207,15 +211,15 @@ class Plan:
 
     @property
     def reducers(self):
-        """Reducers of the call, the last min(g, 256, lines of y) launch ids: at most one per compute unit and
-        one per 64-byte line of y."""
+        """Reducers of the call, the last min(g, 256, lines of y) launch ids.  That is at most one per compute
+        unit and one per 64-byte line of y."""
         return max(1, min(self.g, CUS, self.M * (self.H // 32)))
 
     @cached_property
     def row_shares(self):
-        """True where the reducers of a token row divide that row among themselves; else all reducers take an
-        equal share of all lines.  The kernel takes row shares only where they cannot change a bit of y: shares
-        of at most 16 lines, in a call without a cut table."""
+        """True where the reducers of a token row divide that row among themselves.  Otherwise all reducers
+        take an equal share of all lines.  The kernel takes row shares only where they cannot change a bit of
+        y, that is, with shares of at most 16 lines in a call without a cut table."""
         R, M, L, T = self.reducers, max(self.M, 1), self.H // 32, max(self.T, 1)
         most = max((M * L + R - 1) // R, (L + R // M - 1) // max(R // M, 1))  # lines of the largest share, either way
         writers = self.slices or (self.U * self.workers + T - 1) // T + 1  # writers of a tile, at most
@@ -273,8 +277,8 @@ def plan(rows, M, K, g=None, *, I=2048, H=7168, bm=None, direct=None, top=128): 
 
     rows[e] is the number of tokens routed to expert e, M the tokens of the call and K the experts per token.
     g is the grid.  None launches one workgroup per compute unit (256) and lets the grid rule choose how many
-    of them work; a number launches that many, and all of them work while there are units for them.  I and H
-    are the layer's intermediate and hidden widths (defaults: DeepSeek-V3).
+    of them work.  A number launches that many, and all of them work while there are units for them.  I and H
+    are the layer's intermediate and hidden widths (the defaults are those of DeepSeek-V3).
 
     Two keywords override choices of the kernel.  bm is the tile height (default tile_height(M, K, E, top)).
     direct says whether the compute kernel plans by itself (default plans_itself(M, K, E, bm), the kernel's
@@ -307,8 +311,8 @@ def plan(rows, M, K, g=None, *, I=2048, H=7168, bm=None, direct=None, top=128): 
 def plan_topk(topk_ids, E, g=None, **kw):
     """The plan of a call from its top-k ids [M, K] (a tensor or nested lists) for a layer of E experts.
 
-    Ids outside [0, E) get no row, as in the kernel.  The K ids of a token are distinct; a token that names an
-    expert twice is a case the kernel computes a second time, and this module does not plan it."""
+    Ids outside [0, E) get no row, as in the kernel.  The K ids of a token are distinct.  A token that names
+    an expert twice is a case the kernel computes a second time, and this module does not plan it."""
     ids = topk_ids.tolist() if hasattr(topk_ids, "tolist") else topk_ids
     rows = [0] * E
     for token in ids:

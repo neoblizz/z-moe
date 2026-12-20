@@ -1,9 +1,9 @@
-"""Register budget of the tall builds (ZMoeConfig.zreg).
+"""Tests of the register budget of the tall builds (ZMoeConfig.zreg).
 
 zreg takes the initial zero of the accumulators from one scalar register in place of a constant per accumulator.
-It changes registers and the instructions around the sweeps and no bit of the result: the build with it equals
-the build without it for every g of the suite, on uniform, skewed and adversarial routing, direct and sorter
-plans, MXFP4 and bf16 weights.
+It changes registers and the instructions around the sweeps and no bit of the result.  The build with it equals
+the build without it for every g of the suite, on uniform, skewed and adversarial routing, with direct and
+sorter plans and with MXFP4 and bf16 weights.
 
     python -m pytest tests/kernel/test_register_budget.py
 """

@@ -1,17 +1,17 @@
-"""Hello, Z-MoE: one small MoE layer, called once and checked against the formula.
+"""This example calls one small MoE layer once and checks its output against the formula.
 
     python examples/01_hello.py
 
-The layer has 8 experts of H 128 and I 256, and each of 16 tokens takes 2 of them. On an MI355X
-with FlyDSL the call is one launch of the kernel. On any other machine it runs the fp64 reference,
-and Python prints one warning that says why. Expected output there:
+The layer has 8 experts of H 128 and I 256. Each of the 16 tokens of the call takes 2 of them.
+On an MI355X with FlyDSL the call is one launch of the kernel. On any other machine it runs the
+fp64 reference, and Python prints one warning that says why. Expected output there:
 
     backend: reference
     y: (16, 128) torch.bfloat16
     outside the tolerance of the loop: 0 of 2048 elements
 
-On an MI355X the first line reads `backend: kernel` and the other two are the same (run on
-system B on day 9). The first call of a process compiles the kernel, and the guard reads its
+On an MI355X the first line reads `backend: kernel` and the other two are the same, as a run on
+system B on day 9 showed. The first call of a process compiles the kernel, and the guard reads its
 listing before the launch. The last line must match on every machine.
 """
 

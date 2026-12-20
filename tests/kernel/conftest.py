@@ -1,20 +1,21 @@
 """Setup of the kernel's tests.  README.md in this directory has the table of files, markers and switches.
 
-Markers.  `gpu`: the test needs the kernel (an MI355X and FlyDSL).  `controls`: the test launches a build with a
-barrier, a wait or a check left out on purpose; it is skipped unless pytest gets --controls.  A build like that can
-fault or hang a GPU, so run it only on a GPU that nobody else uses.  `two_process`: the test starts a second process on
-the GPU of the run; it is skipped unless pytest gets --two-process.  `pins_default(field, ...)`: the test asserts the
-default value of these ZMoeConfig fields and is skipped when ZMOE_LEVERS forces one of them.
+The tests use these markers.  `gpu`: the test needs the kernel (an MI355X and FlyDSL).  `controls`: the test launches
+a build with a barrier, a wait or a check left out on purpose, and it is skipped unless pytest gets --controls.  A
+build like that can fault or hang a GPU, so run it only on a GPU that nobody else uses.  `two_process`: the test
+starts a second process on the GPU of the run, and it is skipped unless pytest gets --two-process.
+`pins_default(field, ...)`: the test asserts the default value of these ZMoeConfig fields and is skipped when
+ZMOE_LEVERS forces one of them.
 
 Where the kernel cannot run, the test files of this directory that import it are reported as skipped and are not
 imported.
 
-Environment switches (all optional).
+The environment switches are all optional.
 
 ZMOE_LEVERS=<field>[,<field>...]: every ZMoeConfig and ZMoeOp a test makes gets the listed fields set to True unless
 the test names the field itself.  A lever that a configuration cannot take (an assertion of ZMoeConfig) is dropped
-for that configuration: as few as it needs, the last listed first.  The tests' acceptance stays as it is, so tests
-that pin the default build are expected to fail in such a run.
+for that configuration.  As few levers are dropped as the configuration needs, starting with the last listed.  The
+tests' acceptance stays as it is, so tests that pin the default build are expected to fail in such a run.
 
 ZMOE_POISON=ff|nan|one|rand: every tensor torch.empty hands out on the GPU is filled first (support/poison.py).
 

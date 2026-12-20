@@ -1,10 +1,11 @@
-"""The MoE feed-forward layer in plain torch, and the rule that says when an output is correct.
+"""This module defines the MoE feed-forward layer in plain torch and the rule that says when an
+output is correct.
 
     y_t = sum_e g_te * W2_e (silu(Wg_e x_t) * (Wu_e x_t))
 
 `moe_ffn_reference` evaluates the formula in fp64, one expert at a time. `tolerance` compares an
 output with it element by element. `explain_ties` judges the elements that `tolerance` counts as
-outside: it tests whether they come from rounding ties of the intermediate h, which the kernel has
+outside. It tests whether they come from rounding ties of the intermediate h, which the kernel has
 by design. Every correctness claim about the kernel is made with these three functions, and they
 run on any machine that has torch.
 """
@@ -29,7 +30,7 @@ def moe_ffn_reference(
 ) -> Tensor:
     """Evaluate the layer for M tokens and return y [M, H] in `dtype`.
 
-    x is [M, H]; topk_ids and topk_weights are [M, K]; gate and up are [E, I, H]; down is
+    x is [M, H], topk_ids and topk_weights are [M, K], gate and up are [E, I, H] and down is
     [E, H, I]. A route whose expert id is below 0, or whose expert `expert_mask` [E] marks with 0,
     contributes nothing.
 
@@ -108,11 +109,11 @@ def explain_ties(
 ) -> dict:
     """Test whether the elements of y outside the tolerance are rounding ties of the intermediate h.
 
-    The kernel rounds h to bf16 from fp32 sums, the reference from fp64. A neuron whose exact h
-    lies on the midpoint of two bf16 values, to within the error of the fp32 sums, can go to the
-    other one. That moves the output row of its token by g * step(h_j) * W2[:, j], where step is
-    the distance of the two bf16 values, and it can push a few elements of the row out of the
-    tolerance.
+    The kernel rounds h to bf16 from fp32 sums and the reference rounds it from fp64. A neuron
+    whose exact h lies on the midpoint of two bf16 values, to within the error of the fp32 sums,
+    can go to the other one. That moves the output row of its token by g * step(h_j) * W2[:, j],
+    where step is the distance of the two bf16 values, and it can push a few elements of the row
+    out of the tolerance.
 
     For every token with an element outside, the function looks for at most `max_flips` neurons
     within `window` steps of a tie such that, with exactly those rounded the other way in the
@@ -125,9 +126,9 @@ def explain_ties(
     Returns a dict: `tokens` (tokens with an element outside), `flips` (neurons rounded the other
     way), `farthest` (the largest distance of a flipped neuron from its tie, in bf16 steps),
     `not_cleared` (tokens that no such set of flips brings inside), `y_ref` (the reference with
-    the flips applied) and `explained`: True when every token is cleared and no flipped neuron is
-    farther than `far` from its tie. The error of fp32 sums is orders below `far`. An error of
-    the kernel is not a sum of at most four whole flips of neurons that sit on a tie.
+    the flips applied) and `explained`, which is True when every token is cleared and no flipped
+    neuron is farther than `far` from its tie. The error of fp32 sums is orders below `far`. An
+    error of the kernel is not a sum of at most four whole flips of neurons that sit on a tie.
 
     y_ref is `moe_ffn_reference(x, topk_ids, topk_weights, gate, up, down)` with its default
     `round_h=True`. A route with an expert id below 0 is skipped.

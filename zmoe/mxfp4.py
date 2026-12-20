@@ -1,9 +1,11 @@
-"""MXFP4 weights in plain torch: 4-bit codes with one 8-bit scale per 32 elements.
+"""This module converts weights in plain torch to and from MXFP4, a format of 4-bit codes with
+one 8-bit scale per 32 elements.
 
-A row of a weight matrix is cut into blocks of 32 elements along the reduction dimension (H for
-the gate and up projections, I for the down projection). A block stores one E8M0 scale, the power
-of two 2^(s - 127) in one byte, and 32 e2m1 codes of 4 bits each: a sign and one of the magnitudes
-0, 0.5, 1, 1.5, 2, 3, 4, 6. A weight is code times scale, at 4.25 bits where bf16 takes 16.
+A row of a weight matrix is cut into blocks of 32 elements along the reduction dimension (H
+for the gate and up projections, I for the down projection). A block stores one E8M0 scale,
+the power of two 2^(s - 127) in one byte, and 32 e2m1 codes of 4 bits each. A code is a sign
+and one of the magnitudes 0, 0.5, 1, 1.5, 2, 3, 4, 6. A weight is code times scale and takes
+4.25 bits, where bf16 takes 16.
 
 `quantize` and `dequantize` convert between values and this logical layout. `pack_mxfp4` goes on
 to the byte order in which the kernel loads the weights. That order is the one of the four packed
@@ -22,7 +24,8 @@ _MIDPOINTS = (0.25, 0.75, 1.25, 1.75, 2.5, 3.5, 5.0)  # between neighboring magn
 
 
 def _e2m1_codes(v: Tensor) -> Tensor:
-    """fp32 values -> codes 0..15: the nearest magnitude, a tie to the even code, 6 at most."""
+    """fp32 values -> codes 0..15 of the nearest magnitude. A tie goes to the even code, and
+    the magnitude is 6 at most."""
     magnitude = v.abs()
     code = torch.zeros(v.shape, dtype=torch.uint8, device=v.device)
     for lower, midpoint in enumerate(_MIDPOINTS):  # a tie leaves an even code and lifts an odd one
@@ -31,7 +34,7 @@ def _e2m1_codes(v: Tensor) -> Tensor:
 
 
 def _e8m0_code(v: Tensor) -> Tensor:
-    """fp32 values >= 0 -> the byte of the nearest power of two; a mantissa of 1.5 rounds up."""
+    """fp32 values >= 0 -> the byte of the nearest power of two. A mantissa of 1.5 rounds up."""
     bits = v.contiguous().view(torch.int32)
     exponent, fraction = (bits >> 23) & 0xFF, bits & 0x7FFFFF
     up = (fraction >= 0x400000) & ((exponent > 0) | (fraction > 0x400000))
@@ -48,11 +51,12 @@ def _e8m0_value(code: Tensor) -> Tensor:
 
 
 def quantize(w: Tensor) -> tuple[Tensor, Tensor]:
-    """Values [R, K] -> (codes [R, K / 2], scales [R, K / 32]), both uint8; K a multiple of 32.
+    """Values [R, K] -> (codes [R, K / 2], scales [R, K / 32]), both uint8. K is a multiple of 32.
 
     Per block, the scale is the power of two nearest to a quarter of the block's largest
-    magnitude, so that element lands on 3, 4 or 6 and nothing saturates. Every element is then
-    rounded to the nearest e2m1 value. Two codes share a byte, the even element in the low nibble.
+    magnitude, so that element lands on 3, 4 or 6 and nothing saturates. Every element is
+    then rounded to the nearest e2m1 value. Two codes share a byte, with the even element
+    in the low nibble.
     """
     rows, k = w.shape
     if k % BLOCK:
@@ -67,8 +71,8 @@ def quantize(w: Tensor) -> tuple[Tensor, Tensor]:
 def dequantize(codes: Tensor, scales: Tensor) -> Tensor:
     """(codes [R, K / 2], scales [R, K / 32]) -> values [R, K] in fp32.
 
-    The conversion is exact, and every result is also a bf16 value: a code has two significant
-    bits and the scale is a power of two.
+    The conversion is exact, and every result is also a bf16 value, because a code has two
+    significant bits and the scale is a power of two.
     """
     rows = codes.shape[0]
     nibbles = torch.stack((codes & 0xF, codes >> 4), dim=-1).view(rows, -1)
@@ -80,15 +84,15 @@ def dequantize(codes: Tensor, scales: Tensor) -> Tensor:
 def shuffle_codes(codes: Tensor) -> Tensor:
     """Codes [N, K / 2] -> the order of `shuffle_weight`, same shape.
 
-    Byte index (row // 16, k // 64, k // 32 % 2, row % 16, 16 bytes): 16 consecutive bytes are 32
-    codes of one row, the operand one lane loads for one step of 32 along K.
+    The byte index is (row // 16, k // 64, k // 32 % 2, row % 16, 16 bytes), so 16 consecutive
+    bytes are 32 codes of one row, the operand one lane loads for one step of 32 along K.
     """
     n, kb = codes.shape
     return codes.reshape(n // 16, 16, kb // 32, 2, 16).permute(0, 2, 3, 1, 4).reshape(n, kb)
 
 
 def unshuffle_codes(shuffled: Tensor, n: int, kb: int) -> Tensor:
-    """The inverse of `shuffle_codes`: back to codes [n, kb]."""
+    """Invert `shuffle_codes` and return the codes [n, kb]."""
     return shuffled.reshape(n // 16, kb // 32, 2, 16, 16).permute(0, 3, 1, 2, 4).reshape(n, kb)
 
 
@@ -96,8 +100,8 @@ def shuffle_scales(scales: Tensor) -> Tensor:
     """Scales [N, K / 32] -> the order of `e8m0_shuffle`, padded with zeros.
 
     Rows are padded to a multiple of 256 and blocks to a multiple of 8, so 32 rows by 8 blocks
-    fill one record of 256 bytes. Byte index: (row // 32, block // 8, block % 4, row % 16,
-    block // 4 % 2, row // 16 % 2).
+    fill one record of 256 bytes. The byte index is (row // 32, block // 8, block % 4,
+    row % 16, block // 4 % 2, row // 16 % 2).
     """
     n, nb = scales.shape
     padded = scales.new_zeros((-(-n // 256) * 256, -(-nb // 8) * 8))
@@ -107,7 +111,7 @@ def shuffle_scales(scales: Tensor) -> Tensor:
 
 
 def unshuffle_scales(shuffled: Tensor, n: int, nb: int) -> Tensor:
-    """The inverse of `shuffle_scales`: back to scales [n, nb], without the padding."""
+    """Invert `shuffle_scales` and return the scales [n, nb] without the padding."""
     sn = -(-nb // 8) * 8
     records = shuffled.reshape(-1)[: n * sn].view(n // 32, sn // 8, 4, 16, 2, 2)
     return records.permute(0, 5, 3, 1, 4, 2).reshape(n, sn)[:, :nb]
@@ -124,18 +128,18 @@ def _check_sizes(hidden_size: int, intermediate_size: int) -> None:
 def pack_mxfp4(gate: Tensor, up: Tensor, down: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
     """Quantize a layer to MXFP4 and return (w1, s1, w2, s2) as the kernel reads them.
 
-    gate and up are [E, I, H], down is [E, H, I]; H and I are multiples of 128. All four results
-    are uint8 on the device of `gate`:
+    gate and up are [E, I, H] and down is [E, H, I], where H and I are multiples of 128. All four
+    results are uint8 on the device of `gate`:
 
         w1  codes  [E * 2I, H / 2]   rows of an expert: its I gate rows, then its I up rows
         s1  scales [E * 2I, H / 32]  blocks padded to a multiple of 8
         w2  codes  [E * H, I / 2]
         s2  scales [E * H, I / 32]   blocks padded to a multiple of 8, rows to a multiple of 256
 
-    The values the kernel then computes with are the quantized ones: `unpack_mxfp4` returns them.
-    Packing those again does not give the same bytes. A block whose largest magnitude landed on 6
-    takes the next scale the second time, which happens in about a quarter of the blocks of
-    normal draws, so keep packed weights packed.
+    The values the kernel then computes with are the quantized ones, which `unpack_mxfp4`
+    returns. Packing those again does not give the same bytes. A block whose largest magnitude
+    landed on 6 takes the next scale the second time, which happens in about a quarter of the
+    blocks of normal draws, so keep packed weights packed.
     """
     num_experts, intermediate_size, hidden_size = gate.shape
     if up.shape != gate.shape or down.shape != (num_experts, hidden_size, intermediate_size):
@@ -166,9 +170,10 @@ def unpack_mxfp4(
     intermediate_size: int,
     num_experts: int,
 ) -> tuple[Tensor, Tensor, Tensor]:
-    """The inverse of `pack_mxfp4`: (gate, up, down) in bf16, exactly the packed values.
+    """Invert `pack_mxfp4` and return (gate, up, down) in bf16.
 
-    gate and up come back as two views of one [E, 2I, H] tensor.
+    The values are exactly the packed ones. gate and up come back as two views of one
+    [E, 2I, H] tensor.
     """
     _check_sizes(hidden_size, intermediate_size)
     rows1, rows2 = 2 * intermediate_size, hidden_size

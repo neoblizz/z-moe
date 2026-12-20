@@ -1,22 +1,22 @@
-"""ZMoeOp: the Z-MoE op that picks its own tile height.
+"""This module defines ZMoeOp, the Z-MoE op that picks its own tile height.
 
-A Z-MoE kernel is built for one tile height BM (rows of an expert a workgroup sweeps together).  No height is best
-for every batch: short tiles waste nothing at decode, tall ones keep the tiles of a prefill batch within the grid.
-ZMoeOp holds one ZMoe per height, all on the SAME weight tensors, compiles a height when it is first used, and picks
-per call, on the host, from what is known before anything runs:
+A Z-MoE kernel is built for one tile height BM (rows of an expert a workgroup sweeps together).  No height is best for
+every batch, because short tiles waste nothing at decode and tall ones keep the tiles of a prefill batch within the
+grid.  ZMoeOp holds one ZMoe per height, all on the SAME weight tensors, and compiles a height when it is first used.
+It picks the height per call, on the host, from what is known before anything runs:
 
     BM(M) = the smallest power of two >= 2 M K / max(E, CUS), clamped to [16, 128]      (bf16 weights: [16, 64])
 
-That is twice the mean rows per expert (per workgroup when there are fewer experts than CUs): under near-uniform
-routing every expert still fits one tile there, so the tiles fit a grid of one workgroup per CU.  No table, no
-search.  What the rule cannot know is the tile count of the actual routing (the best height is the smallest whose
-tiles fit the grid).  Measured regret against the best height per point, on the first system: 0.65 to 1.1 % on
-average on DeepSeek-V3, but 16 % at worst on single trace windows where the tiles exceed the grid by a few (M 256 real
-routing with 260 tiles at BM 16; M 1024 with 269 at BM 64); the rule is NOT as good on other shapes (3.3 % on
-Qwen3-30B-A3B, 4.3 % on the DeepSeek-V3 TP8 shard).
+That is twice the mean number of rows per expert (per workgroup when there are fewer experts than CUs).  Under
+near-uniform routing every expert still fits in one tile at that height, so the tiles fit a grid of one workgroup per
+CU.  The rule needs no table and no search.  However, it cannot know the tile count of the actual routing (the best
+height is the smallest whose tiles fit the grid).  We measured the regret against the best height per point on the
+first system.  On DeepSeek-V3 it is 0.65 to 1.1 % on average, but 16 % at worst on single trace windows where the
+tiles exceed the grid by a few.  That was the case at M 256 real routing with 260 tiles at BM 16 and at M 1024 with
+269 at BM 64.  The rule is NOT as good on other shapes (3.3 % on Qwen3-30B-A3B, 4.3 % on the DeepSeek-V3 TP8 shard).
 
-Under an expert mask that enables at most half of the experts (an expert-parallel shard) another rule applies: the
-shard sees about k nl / E routes per token, has fewer tiles than workgroups, and every tile is K-split; the best
+Under an expert mask that enables at most half of the experts (an expert-parallel shard) another rule applies.  The
+shard sees about k nl / E routes per token and has fewer tiles than workgroups, and every tile is K-split.  The best
 height then follows the square root of the shard's expected rows (masked_tile_height below).  Unmasked calls are not
 affected.
 """
@@ -77,9 +77,10 @@ def tile_height(M, K, E, top=128, cus=256):
 
 def routes_here(K, E, nl, tokens="routed"):
     """Expected routes of a token that land on a shard holding nl of the E experts, under uniform routing.
-    tokens = "routed": the call carries only the tokens with at least one route here (what an expert-parallel
-    dispatcher sends a shard): K nl / E over the probability that a token has one, 1 - C(E - nl, K) / C(E, K);
-    "all": every token of the batch is passed with the mask: K nl / E."""
+    With tokens = "routed" the call carries only the tokens with at least one route here (what an
+    expert-parallel dispatcher sends a shard), and the result is K nl / E over the probability that a token
+    has one, 1 - C(E - nl, K) / C(E, K).  With "all" every token of the batch is passed with the mask, and the
+    result is K nl / E."""
     if nl <= 0:
         return 0.0
     if nl >= E:
@@ -93,17 +94,17 @@ def routes_here(K, E, nl, tokens="routed"):
 
 
 def masked_tile_height(M, K, E, nl, top=128, tokens="routed"):
-    """Tile height of a call under an expert mask with nl of E experts enabled: the smallest power of two
-    BM in [16, top] with BM^2 >= rows / 4, rows = M routes_here(K, E, nl) the expected rows of the shard.
+    """Tile height of a call under an expert mask with nl of E experts enabled.  It is the smallest power of two BM
+    in [16, top] with BM^2 >= rows / 4, where rows = M routes_here(K, E, nl) are the expected rows of the shard.
 
-    Why not tile_height(): a shard has fewer tiles than workgroups, so every tile is cut into K-split pieces and each
-    piece writes its own fp32 partial of the tile's BM rows.  The weights streamed fall with the tile count
-    (about rows / BM), the partials grow with BM per piece (CUS pieces whatever the tile count): the best height
-    grows like the square root of the shard's TOTAL rows, whatever the number of experts they are spread over.
-    The 4 is ONE fitted constant (DeepSeek-V3 MXFP4 on MI355X, 2 / 4 / 8 / 16 shards, M 16 .. 8192 real routing;
-    held out: 3 / 6 shards, other windows and token counts, Qwen3 I 1536 / 768, Kimi-K2: within 1.4 % of the best
-    height on average, 17 % at worst).  ZMoeOp uses it for masks of at most half of the experts.  Not validated:
-    bf16 weights."""
+    tile_height() is not used here because a shard has fewer tiles than workgroups, so every tile is cut into K-split
+    pieces and each piece writes its own fp32 partial of the tile's BM rows.  The weights streamed fall with the tile
+    count (about rows / BM) and the partials grow with BM per piece (CUS pieces whatever the tile count), so the best
+    height grows like the square root of the shard's TOTAL rows, whatever the number of experts they are spread over.
+    The 4 is ONE fitted constant.  It was fitted on DeepSeek-V3 MXFP4 on MI355X with 2 / 4 / 8 / 16 shards and
+    M 16 .. 8192 real routing.  On the held-out cases (3 / 6 shards, other windows and token counts, Qwen3
+    I 1536 / 768, Kimi-K2) the rule is within 1.4 % of the best height on average and 17 % at worst.  ZMoeOp uses it
+    for masks of at most half of the experts.  It is not validated on bf16 weights."""
     rows = M * routes_here(K, E, nl, tokens)
     bm = 16
     while bm < top and 4 * bm * bm < rows:
@@ -112,35 +113,37 @@ def masked_tile_height(M, K, E, nl, top=128, tokens="routed"):
 
 
 class ZMoeOp:
-    """The op a caller uses: y = op(x, topk_ids, topk_w), for any number of tokens M.
+    """The op that a caller uses as y = op(x, topk_ids, topk_w), for any number of tokens M.
 
-    x [M, H] bf16, topk_ids and topk_w [M, K]; y [M, H] bf16.  Weights at construction: Wg, Wu [E, I, H] and
-    W2 [E, H, I] in bf16, or packed = (w1, s1, w2, s2) with w_dtype="fp4": the four uint8 tensors of MXFP4 weights
-    that FlyDSL's moe_2stage_a16wmix takes, read in place (see ZMoe).  Other keywords are ZMoeConfig fields.
+    x is [M, H] bf16, topk_ids and topk_w are [M, K], and y is [M, H] bf16.  The weights are given at construction
+    as Wg, Wu [E, I, H] and W2 [E, H, I] in bf16, or as packed = (w1, s1, w2, s2) with w_dtype="fp4", which are the
+    four uint8 tensors of MXFP4 weights that FlyDSL's moe_2stage_a16wmix takes, read in place (see ZMoe).  Other
+    keywords are ZMoeConfig fields.
 
-    What the op does per call:
+    Per call the op does the following:
       1. It picks the tile height from M (tile_height; masked_tile_height when an expert_mask enables at most half
          of the experts; mask_tokens says whether such a call carries "routed" tokens only, the default, or "all").
-      2. It makes the build of that height at its first use: one ZMoe per height, all on the same weight tensors.
+      2. It makes the build of that height at its first use (one ZMoe per height, all on the same weight tensors).
          The kernels of a build compile at its first call.
       3. It checks the status word of the launch.  check=True (default) synchronizes and checks every call; "next"
          returns after the launch and reads the status at the start of the next call on this op, or in finish();
          False reads nothing until finish().
       4. It repairs what it can.  A call whose flag wait met its 2 s deadline (another waiting kernel on the GPU) is
-         launched again.  A token that names an expert twice is handled: where the plan cannot give every route its
-         own row, the call is computed again with the duplicates' weights added up.  Otherwise the op raises; it
-         never returns a partly written y.
+         launched again.  A token that names an expert twice is handled.  Where the plan cannot give every route
+         its own row, the call is computed again with the duplicates' weights added up.  Otherwise the op raises.
+         It never returns a partly written y.
 
-    fast=True (off by default, MXFP4 weights only) is a faster variant of the same kernel: q15 partial outputs, the
-    pass-aligned cut (16-row build), lock-step row pieces (64-row build), channel exponents where the weights need
-    them.  On DeepSeek-V3 it runs from M 27 (M 41 on a layer with channel exponents, M 43 with per-expert factors);
-    smaller calls run the default build.  The output is deterministic; its last bits differ from the default's.  The
-    correctness matrix passes on weights of one scale per slab slot.  On a layer like DeepSeek-V3's last it does not
-    claim the default's tolerance (369 of 370 calls passed); real weights with real inputs were not run.
+    fast=True (off by default, MXFP4 weights only) is a faster variant of the same kernel.  It uses q15 partial
+    outputs, the pass-aligned cut (16-row build), lock-step row pieces (64-row build), and channel exponents where
+    the weights need them.  On DeepSeek-V3 it runs from M 27 (M 41 on a layer with channel exponents, M 43 with
+    per-expert factors), and smaller calls run the default build.  The output is deterministic, but its last bits
+    differ from the default's.  The correctness matrix passes on weights of one scale per slab slot.  On a layer
+    like DeepSeek-V3's last it does not claim the default's tolerance (369 of 370 calls passed), and real weights
+    with real inputs were not run.
 
-    share_n=N builds for a GPU that up to N Z-MoE launches use at once; the default build assumes that no other
-    waiting kernel is on the device.  alloc is a callable nbytes -> contiguous uint8 tensor: each build then keeps
-    all its work buffers in one arena obtained from it, and the caller decides where that arena lies.
+    share_n=N builds for a GPU that up to N Z-MoE launches use at once, whereas the default build assumes that no
+    other waiting kernel is on the device.  alloc is a callable nbytes -> contiguous uint8 tensor.  Each build then
+    keeps all its work buffers in one arena obtained from it, and the caller decides where that arena lies.
 
     The measurements behind these rules are in docs/03-the-kernel.md and docs/06-experiments.md.
     """
@@ -173,18 +176,18 @@ class ZMoeOp:
     def tile_height(self, M, nl=None):
         """nl: enabled experts of the call's expert mask (None: an unmasked call).  The shard rule
         (masked_tile_height) applies when the mask enables at most half of the experts (expert-parallel over two or
-        more shards); a mask that keeps more than half is treated as an unmasked call.  The switch at one half is
-        NOT validated: one measurement, on power-of-two M, found the unmasked rule as good or better at 192 / 224 /
-        255 of 256 enabled experts; a second, on M 200 to 3000, found the shard rule better at 192 (1.6 % mean
-        regret against 8.8 %) and the two about equal at 224.  We left it open."""
+        more shards), and a mask that keeps more than half is treated as an unmasked call.  The switch at one half
+        is NOT validated.  One measurement, on power-of-two M, found the unmasked rule as good or better at
+        192 / 224 / 255 of 256 enabled experts.  A second, on M 200 to 3000, found the shard rule better at 192
+        (1.6 % mean regret against 8.8 %) and the two about equal at 224.  We left this question open."""
         if nl is not None and 2 * nl <= self.kw["E"]:
             return masked_tile_height(M, self.kw["K"], self.kw["E"], nl, self.top, self.mask_tokens)
         K, E, cus = self.kw["K"], self.kw["E"], self.kw.get("CUS", 256)
         return tile_height(M, K, E, self.top, cus)
 
     def enabled(self, mask):
-        """Enabled experts of an expert mask (None without one); read once per mask tensor version, like the op's
-        expert map (ZMoe._expert_map), so a deployment's fixed mask costs nothing per call."""
+        """Enabled experts of an expert mask (None without one).  The mask is read once per mask tensor version,
+        like the op's expert map (ZMoe._expert_map), so a deployment's fixed mask costs nothing per call."""
         if mask is None:
             return None
         key = (mask.data_ptr(), mask._version)
@@ -194,23 +197,25 @@ class ZMoeOp:
         return self._nl[1]
 
     def packs(self, M):
-        """Half-precision slab switched on: does a call of M tokens use it?  Only where the reducers stream:
-        M H > 512 CUS (PACK_LINE), i.e. a reducer's share of a token row is more than 128 output quads (its batched
-        path).  Below that (decode, M <= 18 on DeepSeek-V3) the slab is a few hundred KiB, nothing is saved, and the
-        wider reducer code costs 1 to 4 microseconds (measured): those calls run the fp32-slab build, bit for bit the
-        default op.
-        fast=True: the line between the calls of the fast builds and those of the build of fast=False is fast's own,
-        M H > 736 CUS (FAST_LINE: M >= 27 on DeepSeek-V3; M <= 26 run the default op's kernel and bits), whatever
-        else is named next to the flag.  On weights whose channel tables have exponents the line is higher
-        (FAST_LINE_CS / FAST_LINE_OWN by the header's word: _cs_word); `line` holds the one in force."""
+        """Whether a call of M tokens uses the half-precision slab when it is switched on.  It does only where the
+        reducers stream, at M H > 512 CUS (PACK_LINE), i.e. where a reducer's share of a token row is more than 128
+        output quads (its batched path).  Below that (decode, M <= 18 on DeepSeek-V3) the slab is a few hundred KiB
+        and nothing is saved, and the wider reducer code was measured to cost 1 to 4 microseconds, so those calls run
+        the fp32-slab build, bit for bit the default op.
+        With fast=True the line between the calls of the fast builds and those of the build of fast=False is
+        fast's own, M H > 736 CUS (FAST_LINE), whatever else is named next to the flag.  On DeepSeek-V3 that
+        is M >= 27, and M <= 26 run the default op's kernel and bits.  On weights whose channel tables have
+        exponents the line is higher (FAST_LINE_CS / FAST_LINE_OWN by the header's word, see _cs_word), and
+        `line` holds the one in force."""
         return self.twin and M * self.kw["H"] > self.line * self.kw.get("CUS", 256)
 
     def _key(self, M, bm):
-        """Key in _ops of the build a call of M tokens runs at tile height bm: bm = the build of the op's keywords,
-        (bm, "fp32") = its plain twin, for the calls that are not packs(M) and, in a fast op, for every call of a
-        height in whose build the preset changes nothing (bf16 weights): one build then serves both.
-        A fast op whose builds have the channel exponents by the preset: the first call above FAST_LINE makes the
-        tables (_cs_learn); the builds and the line are then those of their header's word (_cs_word)."""
+        """Key in _ops of the build a call of M tokens runs at tile height bm.  The key bm stands for the build
+        of the op's keywords and (bm, "fp32") for its plain twin, which is for the calls that are not packs(M)
+        and, in a fast op, for every call of a height in whose build the preset changes nothing (bf16 weights).
+        In that case one build serves both.
+        In a fast op whose builds have the channel exponents by the preset, the first call above FAST_LINE makes
+        the tables (_cs_learn), and the builds and the line are then those of their header's word (_cs_word)."""
         if not self.twin:
             return bm
         if self.fast and self._plain(bm):
@@ -220,20 +225,22 @@ class ZMoeOp:
         return bm if self.packs(M) else (bm, "fp32")
 
     def _cs_follows(self, bm):
-        """A fast op: do the builds and the line of tile height bm follow the channel tables?  Where the PRESET gave
-        that build the exponents (ZMoeConfig._fast_fields: wherever it has the q15 format).  NOT where the caller
-        named slab_cs next to the flag (True, or the measurement values 2 / 3): then every call above FAST_LINE runs
-        the build with the exponents (with 2 / 3: its forced copy), whatever the header says."""
+        """In a fast op, whether the builds and the line of tile height bm follow the channel tables.  They do
+        where the PRESET gave that build the exponents (ZMoeConfig._fast_fields, wherever it has the q15
+        format).  They do NOT where the caller named slab_cs next to the flag (True, or the measurement values
+        2 / 3).  Then every call above FAST_LINE runs the build with the exponents (with 2 / 3: its forced
+        copy), whatever the header says."""
         f = self._csf.get(bm)
         if f is None:
             f = self._csf[bm] = self.fast and "slab_cs" not in self.kw and bool(ZMoeConfig(BM=bm, **self.kw).CS)
         return f
 
     def _cs_learn(self, bm):
-        """A fast op with the preset's exponents, no table yet: the q15 build WITH the exponents of tile height bm is
-        created (not launched): making it makes the channel tables from the packed W2 (ZMoe._cs_sync: one exponent
-        per (expert, output channel) from the row norms), which every later build of the op shares.  It stays the
-        tables' holder; it is one of the op's builds only where the weights have exponents (_cs_word)."""
+        """In a fast op with the preset's exponents and no table yet, the q15 build WITH the exponents of tile
+        height bm is created (not launched).  Creating it makes the channel tables from the packed W2
+        (ZMoe._cs_sync, one exponent per (expert, output channel) from the row norms), which every later build
+        of the op shares.  It stays the tables' holder, but it is one of the op's builds only where the weights
+        have exponents (_cs_word)."""
         cfg = ZMoeConfig(BM=bm, **self.kw)
         b = ZMoe(cfg, share=self._first, alloc=self.alloc) if self._first is not None else ZMoe(cfg, alloc=self.alloc, **self._w)
         if self._first is None:
@@ -242,14 +249,15 @@ class ZMoeOp:
         self._cs_word()
 
     def _cs_word(self):
-        """A fast op with the preset's exponents: the builds and `line` by the word of the tables' header AS IT IS NOW.
-        0, weights of one scale: the builds WITHOUT the exponents (the preset with slab_cs off; same bits as with
-        them), FAST_LINE.  Bit 1 alone, the LAYER has exponents: the builds with
-        the exponents (their reducers run the copy that multiplies the sums by the layer's factors), FAST_LINE_CS.
-        Bit 0, an expert has factors of its OWN: the same builds (the per-route copy), FAST_LINE_OWN.  Between
-        FAST_LINE and the line in force a call runs the build of fast=False: the default op's kernel and bits.
-        When the word changes (the caller wrote other weights into the packed tensors: __call__ compares their
-        version counters; or cs_remake()), the builds of the other kind are dropped and made again on demand."""
+        """In a fast op with the preset's exponents, sets the builds and `line` by the word of the tables' header
+        AS IT IS NOW.  With the word 0 (weights of one scale) the builds are those WITHOUT the exponents (the preset
+        with slab_cs off, same bits as with them) and the line is FAST_LINE.  With bit 1 alone (the LAYER has
+        exponents) they are the builds with the exponents (their reducers run the copy that multiplies the sums by the
+        layer's factors) and the line is FAST_LINE_CS.  With bit 0 (an expert has factors of its OWN) they are the same
+        builds (the per-route copy) and the line is FAST_LINE_OWN.  Between FAST_LINE and the line in force a call runs
+        the build of fast=False, which is the default op's kernel and bits.  When the word changes (the caller wrote
+        other weights into the packed tensors, which __call__ finds by comparing their version counters, or cs_remake()
+        was called), the builds of the other kind are dropped and made again on demand."""
         t = self._cst
         w = t._csh["word"]
         self._csv = t._csv
@@ -265,15 +273,17 @@ class ZMoeOp:
                 self._ops.setdefault(t.cfg.BM, t)  # the holder is the build of its tile height
 
     def _plain(self, bm):
-        """A fast op: is the build of tile height bm the one of fast=False (the preset switches nothing on there)?"""
+        """In a fast op, whether the build of tile height bm is the one of fast=False (the preset
+        switches nothing on there)."""
         same = self._same.get(bm)
         if same is None:
             same = self._same[bm] = replace(ZMoeConfig(BM=bm, **self.kw), fast=False) == self._plain_cfg(bm)
         return same
 
     def _plain_cfg(self, bm):
-        """A fast op: the configuration of the plain twin of tile height bm: the op's keywords without the preset
-        (fast=False) and without a packed slab.  With no other field named it is the default build of that height."""
+        """In a fast op, the configuration of the plain twin of tile height bm, which is the op's keywords
+        without the preset (fast=False) and without a packed slab.  With no other field named it is the
+        default build of that height."""
         return ZMoeConfig(BM=bm, **dict(self.kw, fast=False, **{f: False for f in SLAB_FLAGS}))
 
     def build_for(self, M, nl=None):
@@ -282,9 +292,10 @@ class ZMoeOp:
         return self.build(bm, fp32=type(self._key(M, bm)) is tuple)
 
     def build(self, bm, fp32=False):
-        """The ZMoe of tile height bm (created on first use; its kernels compile at its first call).
-        fp32 (only with a packed slab or fast switched on): the plain twin of that height: fp32 partials, and in a
-        fast op no preset (_plain_cfg; a fast op also has only that build where the preset changes nothing)."""
+        """The ZMoe of tile height bm.  It is created on first use, and its kernels compile at its first call.
+        fp32 (only with a packed slab or fast switched on) selects the plain twin of that height, which has fp32
+        partials and, in a fast op, no preset (_plain_cfg).  A fast op also has only that build where the preset
+        changes nothing."""
         key = (bm, "fp32") if self.twin and (fp32 or (self.fast and self._plain(bm))) else bm
         op = self._ops.get(key)
         if op is None:
@@ -336,13 +347,13 @@ class ZMoeOp:
         return op(x, topk_ids, topk_w, g, y, expert_mask, self.check if check is None else check, direct)
 
     def cs_remake(self):
-        """slab_cs: the exponents, the tables and the op's copy of the W2 scales again, from the packed W2 as it is NOW
-        (ZMoe._cs_sync).  The op follows the packed w2 / s2 it was given: every launch compares their version counters,
-        and after an in-place torch operation on them (or on a view of them) it makes the exponents, the tables and
-        the copy again in front of that launch.  A write that torch does not count is NOT seen, and the output is
-        then WRONG where the default's follows the tensors: a write through `.data`, numpy, DLPack or another
-        library's handle on the memory, or by a device kernel; tensors made in inference mode have no counter at
-        all.  Call cs_remake() after such a write.  -> the number of builds that follow."""
+        """With slab_cs, makes the exponents, the tables and the op's copy of the W2 scales again, from the packed W2
+        as it is NOW (ZMoe._cs_sync).  The op follows the packed w2 / s2 it was given.  Every launch compares their
+        version counters, and after an in-place torch operation on them (or on a view of them) it makes the exponents,
+        the tables and the copy again in front of that launch.  A write that torch does not count is NOT seen, and the
+        output is then WRONG where the default's follows the tensors.  This applies to a write through `.data`, numpy,
+        DLPack or another library's handle on the memory, or by a device kernel.  Tensors made in inference mode have
+        no counter at all.  Call cs_remake() after such a write.  Returns the number of builds that follow."""
         n = 0
         for op in ([self._cst] if self._cst is not None else []) + [o for o in self._ops.values() if o.cfg.CS and o is not self._cst]:
             op._cs_sync(force=n == 0)  # made once: the builds share the tables
@@ -384,8 +395,8 @@ class ZMoeOp:
         return sum(op.plan_fallbacks for op in self._ops.values())
 
     def buffer_bytes(self):
-        """Bytes of the per-build work buffers (slab plane, h scratch, plan, flags) allocated so far, by tile height;
-        the weights are counted once under "weights"."""
+        """Bytes of the per-build work buffers (slab plane, h scratch, plan, flags) allocated so far, by tile height.
+        The weights are counted once under "weights"."""
         out = {}
         for bm, op in self._ops.items():
             if op._cap is not None:  # (key (bm, "fp32"): the fp32-slab build of that height next to a packed one)

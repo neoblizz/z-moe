@@ -1,8 +1,10 @@
-"""bubbles.gif: the matrix units of 32 traced compute units over time, for the baseline's two kernels and for Z-MoE.
+"""This script draws bubbles.gif, which shows the matrix units of 32 traced compute units over time, for the
+baseline's two kernels and for Z-MoE.
 
     PYTHONPATH=. python3 docs/anim/bubbles.py [--review DIR]
 
-Every number in a frame comes from data(), which reads results/; check() recomputes them and stops on a difference.
+Every number in a frame comes from data(), which reads the results/ directory.  check() recomputes the numbers
+and stops on a difference.
 """
 
 import csv
@@ -42,7 +44,7 @@ def num(v):
 
 
 def data():
-    """What the frames show: levels per unit and bin, the counters, the ends and the sentences."""
+    """The levels per unit and bin, the counters, the ends and the sentences the frames show."""
     z = np.load(os.path.join(RESULTS, "matrix_units.npz"))
     rows = {r["kernel"]: r for r in read("matrix_units_summary.csv")}
     bin_us = float(z["bin_us"])
@@ -93,7 +95,7 @@ def counters(d, t):
 
 
 def check(d):
-    """Every number of a frame against the files it comes from."""
+    """Check every number of a frame against the files it comes from."""
     z, rows, rec = d["raw"]["z"], d["raw"]["rows"], d["raw"]["rec"]
     per = {k: int(rows[k]["matrix_instructions_per_matrix_unit"]) for k in KERNELS}
     for k in KERNELS:
@@ -139,8 +141,8 @@ def tx(t):
 
 
 def strip(levels, role, start, end):
-    """One kernel's rows as an image: a track per row, and in every bin a bar of level tenths of the row height.
-    start and end in us on the lane's axis; the picture is cut at end."""
+    """One kernel's rows as an image.  A row has a track and, in every bin, a bar whose height is its level in
+    tenths of the row height.  start and end are in us on the lane's axis, and the picture is cut at end."""
     bw = px(2)
     n = px(tx(end)) - px(tx(start))
     a = np.zeros((px(LANE_H), n, 3), np.uint8)
@@ -171,8 +173,10 @@ def lanes(d):
 
 
 def frame(d, pictures, caption, head=None, busy=False):
-    """One frame.  head: the playhead in us (None: the finished picture, no playhead); busy: the busy shares
-    are written beside the lane names."""
+    """Draw one frame.
+
+    head: the playhead in us.  None draws the finished picture, without a playhead.
+    busy: the busy shares are written beside the lane names."""
     c = Canvas(H)
     t = d["text"]
     at = d["ends"][0] if head is None else head
@@ -226,7 +230,7 @@ def frame(d, pictures, caption, head=None, busy=False):
 
 
 class SmallTimeline(Timeline):
-    """A Timeline whose GIF stores, from the second frame on, only the pixels that changed: the others are
+    """A Timeline whose GIF stores, from the second frame on, only the changed pixels.  The others are
     written as one transparent index, which the frame before shows through.  The pictures are the same."""
 
     def save_gif(self, path):

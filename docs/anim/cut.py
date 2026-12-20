@@ -1,8 +1,9 @@
-"""cut.gif: eight tiles of 32 units become one line of 256 units, cut for six workgroups by arithmetic.
+"""This script draws cut.gif, in which eight tiles of 32 units become one line of 256 units that is cut
+for six workgroups by arithmetic.
 
     PYTHONPATH=. python3 docs/anim/cut.py [--review DIR]
 
-Every number in a frame comes from data(), which asks the planner; check_numbers.py recomputes them.
+Every number in a frame comes from data(), which asks the planner.  check_numbers.py recomputes them.
 """
 
 import sys
@@ -65,7 +66,7 @@ def ux(u):
 
 
 def row_xy(d, t, u):
-    """Tile t on its way from its row to the line: first to the right along its row, then up."""
+    """Tile t on its way from its row to the line.  It moves right along its row and then up."""
     right, up = PITCH * d["U"] * t, ROW_PITCH * t
     s = ease(u) * (right + up)
     return X0 + min(s, right), Y0 + up - max(0.0, s - right)
@@ -73,10 +74,16 @@ def row_xy(d, t, u):
 
 def frame(d, caption, at=None, rows=False, ruler=False, formula=False, marks=(), values=(), owned=False,
           pick=0.0, traced=False):
-    """One frame.  at: the top left corner of every tile (default: on the line); rows: the tiles are named
-    beside their rows; ruler: the tiles are named over the line, with the ruler under it; marks: cut marks as
-    (unit, lift in px); values: the numbers under them; owned: every range has its workgroup and its blue;
-    pick: how far the traced unit is lifted, in px; traced: its divmod is written out."""
+    """Draw one frame.
+
+    at: the top left corner of every tile.  By default the tiles are on the line.
+    rows: the tiles are named beside their rows.
+    ruler: the tiles are named over the line, with the ruler under it.
+    marks: the cut marks as (unit, lift in px).
+    values: the numbers under the cut marks.
+    owned: every range has its workgroup and its blue.
+    pick: how far the traced unit is lifted, in px.
+    traced: the divmod of the traced unit is written out."""
     c = Canvas(H)
     U, T = d["U"], d["T"]
     at = at or [(ux(U * t), Y0) for t in range(d["tiles"])]

@@ -1,9 +1,9 @@
-"""The first form of the kernel: plan, fused worker and flag reduction with bf16 weights.
+"""Tests of the first form of the kernel (plan, fused worker and flag reduction) with bf16 weights.
 
-Tolerance (support/inputs.py compare): |y - bf16(ref)| <= 2 ulp_bf16(ref) + 1e-3 rms(ref), where ref is the fp64
-formula on the same bf16 inputs with h rounded to bf16.  The kernel accumulates in fp32, so against the fp64
-reference an output can land on the neighboring bf16 value; the absolute term covers elements near zero.  An
-element outside the tolerance is accepted only when tie_check shows that it is one rounding tie of h.
+The tolerance (support/inputs.py compare) is |y - bf16(ref)| <= 2 ulp_bf16(ref) + 1e-3 rms(ref), where ref is
+the fp64 formula on the same bf16 inputs with h rounded to bf16.  The kernel accumulates in fp32, so against the
+fp64 reference an output can land on the neighboring bf16 value.  The absolute term covers elements near zero.
+An element outside the tolerance is accepted only when tie_check shows that it is one rounding tie of h.
 Integer tests (act = "mul", small integer data) must be equal bit for bit.
 
     python -m pytest tests/kernel/test_bf16_basics.py

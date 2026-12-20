@@ -1,4 +1,5 @@
-"""moe_ffn: the same result as the module, and a cache that follows the weights."""
+"""These tests check that moe_ffn returns the same result as the module and that
+its cache follows the weights."""
 
 import pytest
 import torch

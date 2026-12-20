@@ -1,10 +1,11 @@
-"""in-step.gif: two tiles of one expert share its weights only when they sweep in step.
+"""This script draws in-step.gif, in which two tiles of one expert share its weights only when
+they sweep in step.
 
     PYTHONPATH=. python3 docs/anim/in_step.py [--review DIR]
 
-The data is results/in_step_expert.csv (expert 1 of a real 576-token call, a build that stamps its
-phases), results/bytes.csv and results/launch_timeline_m576.csv; the layouts are the planner's.
-check() recomputes every number a frame carries and stops the script on a difference.
+The data is results/in_step_expert.csv (expert 1 of a real 576-token call in a build that stamps
+its phases), results/bytes.csv and results/launch_timeline_m576.csv, and the layouts are the
+planner's.  check() recomputes every number a frame carries and stops the script on a difference.
 """
 
 import csv
@@ -115,13 +116,13 @@ DEAL = 10  # frames
 
 
 def cell_xy(d, arm, tile, pos):
-    """A place of a tile: its real row blocks are lines of 16, centered on the tile's lane."""
+    """A place of a tile.  The tile's real row blocks are lines of 16 centered on its lane."""
     top = LANE_Y[tile] + (LANE_H - d["arms"][arm]["blocks"][tile] * PITCH + 1) / 2
     return GRID_X + (pos % BLOCK) * PITCH, top + (pos // BLOCK) * PITCH
 
 
 def cells(d, arm, to=None, u=0.0):
-    """Where the expert's rows are drawn: in the layout of arm, or u of the way to the layout of to."""
+    """Where the expert's rows are drawn, in the layout of arm or u of the way to the layout of to."""
     out = []
     for r in range(d["n"]):
         x, y = cell_xy(d, arm, *d["place"][arm][r])
@@ -133,8 +134,12 @@ def cells(d, arm, to=None, u=0.0):
 
 
 def frame(d, caption, arm, at=None, t=0.0, done=False, formula=False, again=False):
-    """One frame.  arm: the layout whose tiles sweep; at: the cells on their way (then no empty places and
-    no labels of the rows); t: the clock in µs; done: the sweeps have ended and say where they read from."""
+    """Draw one frame.
+
+    arm: the layout whose tiles sweep.
+    at: the cells on their way.  The frame then has no empty places and no labels of the rows.
+    t: the clock in µs.
+    done: the sweeps have ended and say where they read from."""
     c = Checked(H)
     a = d["arms"][arm]
     c.text(M, 34, TITLE, "title", "semibold")

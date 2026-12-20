@@ -1,15 +1,17 @@
-"""The torch layer on the device: MoEFFN through the kernel against the fp64 reference.
+"""These tests run the torch layer on the device and compare MoEFFN through the kernel with the
+fp64 reference.
 
 Every test here launches the kernel (marker `gpu`). A first run compiles the builds it uses, and
 the guard compiles each of them once more to read its listing. FlyDSL keeps the builds in its
-cache after that; the guard's reading is repeated in every process.
+cache after that, but the guard's reading is repeated in every process.
 
 A count above 0 in a tolerance check is not yet a kernel error. The reference rounds the
 intermediate h to bf16 from fp64 and the kernel rounds it from fp32 sums, so an h that lies on a
 rounding tie can go the other way and move a few elements of y. `judge` below accepts such
 elements only where `zmoe.reference.explain_ties` explains every one of them, with the tolerance
 unchanged. On system B on day 9 the DeepSeek-V3 call of this file had 7 such elements of
-29,360,128, in 2 tokens, from 2 neurons within 0.00003 bf16 steps of their tie.
+29,360,128. They were in 2 tokens and came from 2 neurons within 0.00003 bf16 steps
+of their tie.
 """
 
 import importlib
@@ -77,9 +79,9 @@ def layer_for(W, **kw):
 
 
 def judge(y, inp, mask=None):
-    """`zmoe.tolerance` of y against the reference of the call (under `mask`: without the routes to the experts it
-    disables), with `ok`: no NaN, and every element inside the tolerance or explained as a rounding tie of h
-    (`ties` then holds what `explain_ties` found)."""
+    """`zmoe.tolerance` of y against the reference of the call, with `ok` added. Under `mask` the reference leaves
+    out the routes to the experts that the mask disables. `ok` is true when there is no NaN and every element is
+    inside the tolerance or explained as a rounding tie of h (`ties` then holds what `explain_ties` found)."""
     ids = inp.topk_ids
     if mask is not None:
         ids = torch.where(mask[ids.long()] != 0, ids, torch.full_like(ids, -1))
@@ -121,8 +123,8 @@ def test_the_kernel_is_inside_the_tolerance(weights, shape, weight_format, fast)
 
 def test_deepseek_v3_shape_at_4096_tokens():
     """DeepSeek-V3's layer (E 256, K 8, H 7168, I 2048) with MXFP4 weights that are packed once and read in
-    place: 4,096 tokens with balanced routing, on the 128-row build. `make_weights` holds the bf16 values for the
-    reference (22.5 GB) and the codes (6 GB), and `packed()` adds the copy the kernel reads (6 GB)."""
+    place, at 4,096 tokens with balanced routing on the 128-row build. `make_weights` holds the bf16 values for
+    the reference (22.5 GB) and the codes (6 GB), and `packed()` adds the copy the kernel reads (6 GB)."""
     if torch.cuda.mem_get_info()[0] < 48 * 2**30:
         pytest.skip("this test needs 48 GB of free memory on the GPU")
     W = workloads.make_weights("dsv3", "mxfp4", seed=0, device=DEVICE)
@@ -222,8 +224,8 @@ def test_the_layer_follows_its_weights(weights):
 def test_calls_under_inference_mode_and_with_an_arena(weights):
     """A layer whose first call is made under `torch.inference_mode()` goes on outside of it. The kernel's op
     keeps work buffers that it updates in place, so the layer runs it with inference mode switched off. A mask
-    made in inference mode has no version counter; the layer hands the kernel a copy at every call, so a mask
-    changed in place is read again. `alloc` gives the kernel its work buffers."""
+    made in inference mode has no version counter. The layer hands the kernel a copy of it at every call, so
+    a mask changed in place is read again. `alloc` gives the kernel its work buffers."""
     W = weights("toy", "mxfp4")
     taken = []
 
@@ -281,9 +283,9 @@ def test_errors_name_the_constraint(weights):
 
 
 def test_the_guard_reads_every_build_and_finds_them_clean(weights, monkeypatch):
-    """The default builds read clean at the pinned compiler: with the guard in place, calls on the direct plan
-    and on the sorter plan run. No verdict is "cached": the switch that writes a listing keeps the check compile
-    out of FlyDSL's disk cache, so every build is read in every process."""
+    """The default builds read clean at the pinned compiler, so calls on the direct plan and on the sorter plan
+    run with the guard in place. The switch that writes a listing keeps the check compile out of FlyDSL's disk
+    cache, so every build is read in every process and no verdict is "cached"."""
     monkeypatch.delenv("ZMOE_SKIP_CHECKS", raising=False)
     from zmoe.kernel.checks import guard
 

@@ -1,4 +1,4 @@
-"""A second check of the kernel that shares no code with the tests: its own inputs and its own reference.
+"""A second check of the kernel that shares no code with the tests and has its own inputs and its own reference.
 
 Only the op under test is imported (zmoe.kernel.zmoe.ZMoe and ZMoeConfig).  The reference is written from
 
@@ -9,8 +9,8 @@ Only the op under test is imported (zmoe.kernel.zmoe.ZMoe and ZMoeConfig).  The 
     python tests/kernel/second_reference.py --suite dsv3 --bm 16
     python tests/kernel/second_reference.py --suite dsv3-int --bm 16
 
-Checks per configuration (shape, BM, routing case, g):
-  1. REPS (>= 30) launches of the same input; the slab plane is filled with NaN and y is prefilled with NaN
+For every configuration (shape, BM, routing case, g) the script makes the following checks:
+  1. REPS (>= 30) launches of the same input.  The slab plane is filled with NaN and y is prefilled with NaN
      before every launch (a slab row read before / without being written this launch, or a y element not
      written, becomes NaN).  All repeats must have identical bit patterns.
   2. float suites (silu): first output against the fp64 reference (h rounded to bf16 as the kernel stores h

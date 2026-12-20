@@ -1,4 +1,4 @@
-"""The MXFP4 sweeps wait for their LDS reads in the source (ZMoeConfig.lds_sync), and the static LDS check.
+"""Tests of ZMoeConfig.lds_sync (the MXFP4 sweeps wait for their LDS reads in the source) and of the static LDS check.
 
   test_static_lds_check   compiles the seven default builds without a launch and runs zmoe.kernel.checks.ldschk on the
                           final ISA: no violation.  The same builds with lds_sync=False (MXFP4) or ring_sync=False

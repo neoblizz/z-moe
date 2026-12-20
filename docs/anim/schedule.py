@@ -1,8 +1,9 @@
-"""schedule.gif: the same six tiles, handed out whole in turn and cut by work into four equal shares.
+"""This script draws schedule.gif, which shows the same six tiles handed out whole in turn and cut by
+work into four equal shares.
 
     PYTHONPATH=. python3 docs/anim/schedule.py [--review DIR]
 
-Every number in a frame comes from data(), which asks the planner; check_numbers.py recomputes them.
+Every number in a frame comes from data(), which asks the planner.  check_numbers.py recomputes them.
 """
 
 import os
@@ -90,7 +91,8 @@ def lane_xy(group, lane, c0):
 
 
 def bar(c, x, y, tile, length, number=True):
-    """A tile or a part of one: as long as its cost, its number inside, its own shade of blue."""
+    """A tile or a part of one.  It is as long as its cost, has its number inside and has its own
+    shade of blue."""
     c.rect(x, y, PXB * length - 1, LANE_H, shade(tile))
     if number:
         c.text(x + (PXB * length - 1) / 2, y + LANE_H / 2 - 1, str(tile), "label", "medium", "ink", "mm")
@@ -121,7 +123,7 @@ def static(c, d, caption):
 
 
 def ends(c, d, group, idle):
-    """The end of every lane, written at the bar end; idle is an empty dashed cell up to the longest lane."""
+    """Write the end of every lane at the bar end.  Idle is an empty dashed cell up to the longest lane."""
     vals = d["turn_ends"] if group == 0 else d["share_ends"]
     longest = max(vals)
     for w, v in enumerate(vals):
@@ -164,9 +166,14 @@ def on_the_way(d, g, f, frames, gap):
 
 
 def frame(d, caption, bars=(), marks=(), labels=(), cut=False, done=(False, False)):
-    """One frame.  bars: everything off the line, as (tile, length, x, y); marks: cut marks as (cost, lift
-    in px), a mark on its way down passes behind the tiles, as does a bar that leaves the line; labels: the numbers over the marks;
-    cut: the line shows the two parts of a cut tile; done: a group has its lane ends written."""
+    """Draw one frame.
+
+    bars: everything off the line, as (tile, length, x, y).
+    marks: the cut marks as (cost, lift in px).  A mark on its way down passes behind the tiles, as does a
+    bar that leaves the line.
+    labels: the numbers over the marks.
+    cut: the line shows the two parts of a cut tile.
+    done: a group has its lane ends written."""
     c = Canvas(H)
     static(c, d, caption)
 

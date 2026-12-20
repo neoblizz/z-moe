@@ -1,4 +1,5 @@
-"""hot_even: the rows of a hot expert evenly over its tiles (on by default where the build takes it).
+"""Tests of hot_even, which lays the rows of a hot expert evenly over its tiles.  It is on by default where the
+build takes it.
 
 In a build of the one-launch plan with tiles of 2 to 8 blocks, a call whose compute launch takes the aligned grid
 lays row r of an expert with k >= 2 tiles as row r // k of its tile r % k.  Every other call and every other build

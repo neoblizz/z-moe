@@ -1,4 +1,5 @@
-"""MoEFFN on the CPU: the reference backend, the errors, and the wiring to the kernel's op."""
+"""Tests of MoEFFN on the CPU. They cover the reference backend, the errors,
+and the wiring to the kernel's op."""
 
 import subprocess
 import sys
@@ -248,7 +249,7 @@ def test_kernel_available_answers_without_importing_flydsl():
 
 
 def test_kernel_available_names_what_is_missing(monkeypatch, tmp_path):
-    """The probe on machines this test does not have: the GPU queries and the package lookup are stand-ins."""
+    """The probe on machines this test does not have. The GPU queries and the package lookup are stand-ins."""
     from zmoe import backend
 
     def machine(arch, packages):
@@ -387,7 +388,7 @@ def test_packed_weights_go_to_the_kernel_as_they_are(toy_mxfp4, stand_in):
 
 
 def test_a_run_that_skipped_the_device_tests_says_so(request):
-    """tests/conftest.py: one line at the end of a run in which the kernel could not be launched."""
+    """tests/conftest.py writes one line at the end of a run that could not launch the kernel."""
     here = str(Path(__file__).resolve().parent / "conftest.py")
     (tiers,) = [p for p in request.config.pluginmanager.get_plugins() if getattr(p, "__file__", None) == here]
     lines = []

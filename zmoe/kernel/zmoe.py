@@ -1,39 +1,44 @@
-"""Z-MoE: one work-centric (Stream-K style) kernel for the Mixture-of-Experts feed-forward layer on AMD MI355X.
+"""This module holds the host side of Z-MoE, one work-centric (Stream-K style) kernel for the Mixture-of-Experts
+feed-forward layer on AMD MI355X.  This docstring describes the design of the kernel.
+
+The layer computes
 
     y_t = sum_e g_te * sum_{j<I} W2_e[:, j] * act(gate_e[j] . x_t) * (up_e[j] . x_t)
 
-t is a token, e one of its K routed experts, g_te the routing weight, j one of the I intermediate neurons.  x and y
-are bf16.  The weights are bf16, or MXFP4 converted to bf16 inside the kernel (ZMoeConfig.w_dtype = "fp4": the
-preshuffled tensors of the baseline, FlyDSL's moe_2stage_a16wmix, are read as they are).  The sums are fp32.
-Every neuron is a complete chain (two dot products over H, the activation, one column of the down projection) and
-chains meet only in the addition into y_t.  The layer is therefore one line of units of work, cut into contiguous
-ranges, one range per workgroup: one compute kernel, one launch, any grid size g, no atomics.
+where t is a token, e is one of its K routed experts, g_te is the routing weight and j is one of the I intermediate
+neurons.  x and y are bf16, and the sums are fp32.  The weights are bf16, or MXFP4 that is converted to bf16 inside
+the kernel (ZMoeConfig.w_dtype = "fp4").  In that case the kernel reads the preshuffled tensors of the baseline,
+FlyDSL's moe_2stage_a16wmix, as they are.  Every neuron is a complete chain (two dot products over H, the
+activation, one column of the down projection), and the chains meet only in the addition into y_t.  The layer is
+therefore one line of units of work, which is cut into contiguous ranges, one range per workgroup.  This takes one
+compute kernel in one launch, at any grid size g and without atomics.
 
-The objects (docs/02-the-idea.md):
-  tile     (expert, a block of BM token rows routed to it); rows are sorted by expert, BM is the tile height
-  unit     64 neurons of one tile, carrying gate / up, the activation and down; a tile has U = I / 64 units, a call
-           T = tiles x U, and unit u is slice u % U of tile u // U (divmod: no search, no table)
-  piece    the units [a, b) of one tile that one workgroup owns; rank w owns the units [cut[w], cut[w + 1])
-  slab     the private fp32 partial output of a piece: the rows of its tile x H columns
-  reducer  a workgroup that sums slabs into y at its end: the last R = min(g, CUS, 64 B lines of y) launch ids
+The design has the following objects (docs/02-the-idea.md):
+  tile     (expert, a block of BM token rows routed to it).  Rows are sorted by expert, and BM is the tile height
+  unit     64 neurons of one tile, carrying gate / up, the activation and down.  A tile has U = I / 64 units, a call
+           T = tiles x U, and unit u is slice u % U of tile u // U (a divmod, with no search and no table)
+  piece    the units [a, b) of one tile that one workgroup owns.  Rank w owns the units [cut[w], cut[w + 1])
+  slab     the private fp32 partial output of a piece, which is the rows of its tile x H columns
+  reducer  a workgroup that sums slabs into y at its end.  The last R = min(g, CUS, 64 B lines of y) launch ids reduce
 
-The cut (docs/02-the-idea.md).  With g = None the kernel launches one workgroup per CU and picks those that work.
-Where the grid rule aligns a call (grid_slices), every tile is cut into k equal slices, one workgroup each.
-Otherwise a direct-plan call takes the equal-unit cut cut[w] = w T // ge in closed form, and a sorter-plan call the
-cut by work (kernel/cut.py): the plan kernel lays the tiles on a cost line (the cost of a tile from its real 16-row
-blocks), takes the ideal cut of every rank and snaps it to a tile boundary when that is nearer than a seam is
-worth, because every extra piece costs a slab and a set of down passes.  A prefix sum and a scatter: no search.
+The cut is described in docs/02-the-idea.md.  With g = None the kernel launches one workgroup per CU and picks those
+that work.  Where the grid rule aligns a call (grid_slices), every tile is cut into k equal slices, one workgroup
+each.  Otherwise a direct-plan call takes the equal-unit cut cut[w] = w T // ge in closed form, and a sorter-plan
+call takes the cut by work (kernel/cut.py).  For the cut by work the plan kernel lays the tiles on a cost line (the
+cost of a tile comes from its real 16-row blocks), takes the ideal cut of every rank and snaps it to a tile boundary
+when that is nearer than a seam is worth, because every extra piece costs a slab and a set of down passes.  It does
+this with a prefix sum and a scatter, without a search.
 
-The launches of a call:
-  M <= 256  one.  The compute kernel plans by itself from the top-k ids (ZMoeConfig.direct_ok): the route plan
-            gives every route a row (M <= BM, M K <= 256), the token plan takes up to 256 tokens.  No sorter, no
-            plan launch, also under an expert mask (a bit per expert that the plan reads).
-  M > 256   two.  The plan kernel zmoe_plan1 (compile_plan_tail(one=True): FlyDSL's sorter and the plan tail as
-            one kernel, a workgroup per expert) sorts the rows by expert and writes the tiles and the cut; then the
-            compute kernel.  Where that plan does not apply (ZMoeConfig.P1), the sorter's kernels and the plan tail
-            are launches of their own.
+The number of launches of a call depends on M:
+  M <= 256  one.  The compute kernel plans by itself from the top-k ids (ZMoeConfig.direct_ok).  The route plan
+            gives every route a row (M <= BM, M K <= 256), and the token plan takes up to 256 tokens.  There is
+            no sorter and no plan launch, also under an expert mask (a bit per expert that the plan reads).
+  M > 256   two.  The plan kernel zmoe_plan1 (compile_plan_tail(one=True), FlyDSL's sorter and the plan tail as
+            one kernel, a workgroup per expert) sorts the rows by expert and writes the tiles and the cut, and then
+            the compute kernel runs.  Where that plan does not apply (ZMoeConfig.P1), the sorter's kernels and the
+            plan tail are launches of their own.
 
-What a workgroup does with a piece (docs/03-the-kernel.md).  One sweep function (make_sweep) serves both phases:
+A workgroup works on a piece in two phases (docs/03-the-kernel.md), and one sweep function (make_sweep) serves both:
   G passes  (gate / up) h = act(X Wg^T) * (X Wu^T) for the piece's neurons, in passes of as many units as the
             accumulator registers hold (NFC / 2 at most), stored as bf16 to the workgroup's h scratch in global memory
   D passes  (down) all H output columns, reduction over the piece's neurons, left operand = h read back from the
@@ -43,47 +48,49 @@ A sweep streams the weights through a ring in the CU's local memory (LDS) with a
 chunks shared by the four wavefronts.  Only the 16-row blocks of a tile that hold real rows are computed (one
 specialization of the sweeps per block count).  The MXFP4 sweeps place what is not an MFMA in the shadow of one
 (ZMoeConfig.shadow).  The small pieces of decode calls have sweeps of their own (nla, g1x, dp1, dpu) with the same
-loads and MFMAs per accumulator in the same order, hence the same bits of y.
+loads and MFMAs per accumulator in the same order, so they give the same bits of y.
 
-The reduction (docs/03-the-kernel.md).  A worker stores a "done" flag with a plain sc1 store after its last slab
-store has drained; a workgroup that is not a reducer exits there.  A reducer makes the routes of the first token
-row of its share (nothing in them depends on the workers), polls the flags with plain sc1 loads, then sums the slab
-rows of its share of the 64 B output lines into y in fp32, a token's routes in slot order, and applies the routing
-weight.  In sorter-plan calls a piece also publishes the column groups it has stored, and the reducers sum those
-before the piece ends (ZMoeConfig.frontier).  Waiting happens only here, at the end of a workgroup.
+The reduction is described in docs/03-the-kernel.md.  A worker stores a "done" flag with a plain sc1 store after its
+last slab store has drained, and a workgroup that is not a reducer exits there.  A reducer makes the routes of the
+first token row of its share (nothing in them depends on the workers) and polls the flags with plain sc1 loads.  It
+then sums the slab rows of its share of the 64 B output lines into y in fp32, taking a token's routes in slot order,
+and applies the routing weight.  In sorter-plan calls a piece also publishes the column groups it has stored, and
+the reducers sum those before the piece ends (ZMoeConfig.frontier).  A workgroup waits only in this reduction, at
+the end of its work.
 
-What the design assumes about the device (docs/03-the-kernel.md, section "Assumptions about the Device"):
+The design assumes the following about the device (docs/03-the-kernel.md, section "Assumptions about the Device"):
   (a) Launch ids go to the XCDs round-robin (launch id -> XCD is id % XCDS), and an XCD starts its launch ids in
       order.  R consecutive launch ids then put at most CUS / XCDS reducers on an XCD, so every worker has started
-      before the reducers of its XCD can fill it: work never waits, only reducers wait, and a single launch cannot
-      deadlock.
+      before the reducers of its XCD can fill it.  Work therefore never waits, only reducers wait, and a single
+      launch cannot deadlock.
   (b) A store under sc1 is visible to sc1 and non-temporal loads on every XCD.
-  (c) The wavefronts of a workgroup do not advance together once their CU holds other wavefronts: every LDS value
-      that another wavefront reads or overwrites needs a barrier on both sides (ZMoeConfig.sr_sync; wskew delays
-      wavefronts to test it).
-  (d) An LDS read is complete only behind an explicit wait (s_waitcnt lgkmcnt): an asynchronous load into LDS issued
+  (c) The wavefronts of a workgroup do not advance together once their CU holds other wavefronts, so every LDS value
+      that another wavefront reads or overwrites needs a barrier on both sides (ZMoeConfig.sr_sync, and wskew
+      delays wavefronts to test it).
+  (d) An LDS read is complete only behind an explicit wait (s_waitcnt lgkmcnt).  An asynchronous load into LDS issued
       before that wait can overtake it (ZMoeConfig.ring_sync, lds_sync).  zmoe/kernel/checks/ldschk.py checks on the
       final ISA of a build that no load into LDS is issued while a read of a ring slot, a scale word or a table is
       pending.
-Next to another process, three errors gave a wrong y with status 0 before these rules were in the source: a race in
-FlyDSL's sorter (kernel/sorter.py is the copy with one barrier more that the op plans with); (c) in the token plan,
-whose row table was read from LDS after another wavefront's first load had overwritten it (12 - 20 wrong of 24000
-launches next to the baseline); (d) in the bf16 sweeps, where a ring slot was refilled while its reads were in flight
-(45 % of the launches a few bf16 ulp off).  Measured after the fixes, next to the baseline: 0 wrong of 350000 MXFP4
-launches and of 218000 bf16 launches (every tile height, direct and sorter plans).
+Before these rules were in the source, three errors gave a wrong y with status 0 next to another process.  The first
+was a race in FlyDSL's sorter (kernel/sorter.py is the copy with one barrier more that the op plans with).  The
+second was a case of (c) in the token plan, whose row table was read from LDS after another wavefront's first load
+had overwritten it (12 - 20 wrong of 24000 launches next to the baseline).  The third was a case of (d) in the bf16
+sweeps, where a ring slot was refilled while its reads were in flight (45 % of the launches were a few bf16 ulp
+off).  After the fixes we measured 0 wrong of 350000 MXFP4 launches and of 218000 bf16 launches next to the baseline
+(every tile height, direct and sorter plans).
 
-Precondition of the default build (share_n = 1): no other WAITING kernel is co-resident on the device.  Kernels
-that do not wait (attention, GEMMs, the baseline) only make the launch slower.  Another Z-MoE launch can hold CUs
-with waiting reducers and starve this one's workers.  The host class therefore (1) never lets the kernels of a call
-(sorter, plan, compute) run next to the compute launch of another stream of this process (ZMoe._serialise); this
-also keeps the plan valid: made next to a running kernel of another stream, a plan was wrong in some of the calls
-(measured); and (2) gives the flag wait a deadline of 2 s: ZMoe.finish() then relaunches on the idle
-device, or raises when the relaunches meet another process's launches again (measured: 0 - 0.6 % of the calls).
-It never returns a partly written y.  ZMoeConfig.share_n = N has no deadline by construction for up to N
-co-resident launches that all use it (measured: 0 in 39677 launches of two processes; three processes with
-share_n = 2 do meet the deadline).
+The precondition of the default build (share_n = 1) is that no other WAITING kernel is co-resident on the device.
+Kernels that do not wait (attention, GEMMs, the baseline) only make the launch slower.  Another Z-MoE launch can
+hold CUs with waiting reducers and starve this one's workers.  The host class therefore never lets the kernels of a
+call (sorter, plan, compute) run next to the compute launch of another stream of this process (ZMoe._serialise).
+This also keeps the plan valid, because in our measurements a plan made next to a running kernel of another stream
+was wrong in some of the calls.  The host class also gives the flag wait a deadline of 2 s.  When a wait meets it,
+ZMoe.finish() relaunches on the idle device, or raises when the relaunches meet another process's launches again,
+which we measured in 0 - 0.6 % of the calls.  It never returns a partly written y.  ZMoeConfig.share_n = N has no
+deadline by construction for up to N co-resident launches that all use it.  We measured 0 deadlines in 39677
+launches of two processes, whereas three processes with share_n = 2 do meet the deadline.
 
-The modules of the kernel, with the chapter of docs/ that explains each part in brackets:
+The kernel consists of the following modules, and the chapter of docs/ that explains each part is given in brackets:
   config.py        constants, ZMoeConfig: the layouts of the buffers and of LDS; every switch of a build with its
                    default and what was measured [03-the-kernel.md; what did not work: 07-what-did-not-work.md]; the
                    schedule: xcd_rank, unit_range, writers [02-the-idea.md]
@@ -155,14 +162,15 @@ __all__ = [
 
 # --------------------------------------------------------------------------------------------- host: weights
 def _preshuffle(w):
-    """[N, Kd] bf16 -> [N/16, Kd/32, 64 lanes, 8]: lane l = (q4 = l // 16, r = l % 16) holds row r of the
-    16-row block and K sub-slice q4*8..+8 of the K32 step: one 16 B load per lane is one MFMA 16x16x32 operand."""
+    """[N, Kd] bf16 -> [N/16, Kd/32, 64 lanes, 8].  Lane l = (q4 = l // 16, r = l % 16) holds row r of the 16-row
+    block and K sub-slice q4*8..+8 of the K32 step, so one 16 B load per lane is one MFMA 16x16x32 operand."""
     n, kd = w.shape
     return w.view(n // 16, 16, kd // 32, 4, 8).permute(0, 2, 3, 1, 4).reshape(n // 16, kd // 32, 64, 8)
 
 
 def preshuffle_weights(Wg, Wu, W2):
-    """bf16 weights.  Wg, Wu [E, I, H]; W2 [E, H, I] -> w1 [E][gate|up][I/16][H/32][64][8], w2 [E][H/16][I/32][64][8]."""
+    """The bf16 weights Wg, Wu [E, I, H] and W2 [E, H, I] -> w1 [E][gate|up][I/16][H/32][64][8] and
+    w2 [E][H/16][I/32][64][8]."""
     E, I, H = Wg.shape  # noqa: E741
     w1 = torch.empty((E, 2, I // 16, H // 32, 64, 8), dtype=torch.bfloat16, device=Wg.device)
     w2 = torch.empty((E, H // 16, I // 32, 64, 8), dtype=torch.bfloat16, device=Wg.device)
@@ -175,8 +183,8 @@ def preshuffle_weights(Wg, Wu, W2):
 
 # ---- channel scales of the q15 slab (ZMoeConfig.slab_cs): the tables and the fold, made once per set of weights
 def cs_slots(v):
-    """[E, H] per channel -> [E, H / 8, 8]: the channels of every q15 slot in the slot's order (four adjacent columns
-    of the even 16-column block of a pair, then the same four of the odd block: see _pack_half)."""
+    """[E, H] per channel -> [E, H / 8, 8], the channels of every q15 slot in the slot's order (four adjacent columns
+    of the even 16-column block of a pair, then the same four of the odd block, see _pack_half)."""
     E, H = v.shape
     return v.reshape(E, H // 32, 2, 4, 4).permute(0, 1, 3, 2, 4).reshape(E, H // 8, 8)
 
@@ -189,13 +197,14 @@ def cs_channels(v):
 
 def _cs_pass(n2, med2, s):
     """Exponents s [E, H] -> the smallest exponents >= s with which every slot is inside the window.
-    A value of row c is stored with the step of its slot's largest scaled row and multiplied back by 2^s[c]: its
+    A value of row c is stored with the step of its slot's largest scaled row and multiplied back by 2^s[c], so its
     error is 2^s[c] times that step.  That is harmless while the slot's largest scaled row is at most 2^CS_WIN times
     the LEVEL of c, level(c) = max(row norm, the expert's median row norm) 2^-s[c] (a row below the median takes the
-    error of a median row: what plain q15 gives every row of weights of one scale).  So: lim = the smallest level of
-    the slot's rows that are not zero; every row above 2^CS_WIN lim is scaled down by the next power of two to at most
-    that.  One pass is enough: a row that was scaled lands in the upper half of the window, above lim: lim does not move.
-    Norms squared, comparisons with powers of four: exact."""
+    error of a median row, which is what plain q15 gives every row of weights of one scale).  The pass therefore takes
+    lim = the smallest level of the slot's rows that are not zero, and every row above 2^CS_WIN lim is scaled down by
+    the next power of two to at most that.  One pass is enough, because a row that was scaled lands in the upper half
+    of the window, above lim, so lim does not move.  The norms are squared and the comparisons are with powers of
+    four, so the pass is exact."""
     g, sg = cs_slots(n2), cs_slots(s)
     pos = g > 0
     inf = torch.full_like(g, float("inf"))
@@ -208,13 +217,14 @@ def _cs_pass(n2, med2, s):
 
 
 def cs_exponents(n2):
-    """Squared row norms of the down projection, [E, H] float64 -> (s [E, H], sl [H]) int32: the exponent of every
-    (expert, channel) and the LAYER's exponent of every channel, s >= sl.
-    Per expert alone the exponents are _cs_pass from zero: a row more than 8 x above its slot's smallest level goes
-    down to 4 - 8 x of it; rows of one scale keep 0.  sl[c] = the largest of them over the experts (in the DeepSeek-V3
-    checkpoint a channel that is large is large in every expert), which the reducers undo ONCE per output value;
-    s = _cs_pass from sl: an expert whose rows do not follow the layer (a channel far below the layer's, pushed under
-    its slot neighbors by sl) gets the difference s - sl as factors of its own, which the reducers undo per route."""
+    """Squared row norms of the down projection, [E, H] float64 -> (s [E, H], sl [H]) int32.  s is the exponent of
+    every (expert, channel) and sl is the LAYER's exponent of every channel, with s >= sl.
+    For an expert alone the exponents are _cs_pass from zero.  A row more than 8 x above its slot's smallest level
+    goes down to 4 - 8 x of it, and rows of one scale keep 0.  sl[c] is the largest of them over the experts (in the
+    DeepSeek-V3 checkpoint a channel that is large is large in every expert), and the reducers undo it ONCE per
+    output value.  s is _cs_pass from sl.  An expert whose rows do not follow the layer (a channel far below the
+    layer's, pushed under its slot neighbors by sl) gets the difference s - sl as factors of its own, which the
+    reducers undo per route."""
     pos = n2 > 0
     srt = torch.where(pos, n2, torch.full_like(n2, float("inf"))).sort(dim=1).values
     med2 = srt.gather(1, ((pos.sum(1) - 1).clamp(min=0) // 2)[:, None])[:, 0]  # the median row that is not zero
@@ -225,18 +235,18 @@ def cs_exponents(n2):
 
 
 def cs_scales(cfg, s2):
-    """The E8M0 scales of W2 as the kernel reads them (e8m0_shuffle of [E H, I / 32]: 256 B per (32 rows, 8 scale
+    """The E8M0 scales of W2 as the kernel reads them (e8m0_shuffle of [E H, I / 32], 256 B per (32 rows, 8 scale
     blocks)) -> a view [E, H / 32, SCK2, 4, 16, 2, 2] = (expert, row // 32, block // 8, block % 4, row % 16,
     block // 4 % 2, row // 16 % 2)."""
     return s2.reshape(-1)[: cfg.E * cfg.s2_bytes].view(cfg.E, cfg.H // 32, cfg.SCK2, 4, 16, 2, 2)
 
 
 def cs_norms(cfg, w2, s2):
-    """Packed MXFP4 down projection (the op's w2, s2) -> (squared norm of every row [E, H], float64; the smallest
-    E8M0 byte in 1 .. 254 of every row [E, H], 255 where it has none).  A weight is c / 2 x 2^(byte - 127) with c in
-    (0, 1, 2, 3, 4, 6, 8, 12): a scale block's 32 squares sum to an integer times 4^(byte - 128), so the float64 sum is
-    exact while the scale bytes of a row lie within 20 of each other.  Bytes 0 and 255 (the kernel's scale is then
-    0 or infinite) count as zero rows here and are never folded."""
+    """Packed MXFP4 down projection (the op's w2, s2) -> the squared norm of every row ([E, H], float64) and the
+    smallest E8M0 byte in 1 .. 254 of every row ([E, H], 255 where it has none).  A weight is c / 2 x 2^(byte - 127)
+    with c in (0, 1, 2, 3, 4, 6, 8, 12).  The 32 squares of a scale block therefore sum to an integer times
+    4^(byte - 128), so the float64 sum is exact while the scale bytes of a row lie within 20 of each other.  Bytes 0
+    and 255 (the kernel's scale is then 0 or infinite) count as zero rows here and are never folded."""
     E, H, I = cfg.E, cfg.H, cfg.I  # noqa: E741
     mag = torch.tensor([0, 1, 2, 3, 4, 6, 8, 12] * 2, dtype=torch.int32, device=w2.device) ** 2
     lut = (mag[:, None] + mag[None, :]).reshape(256)  # a byte holds two codes
@@ -251,20 +261,21 @@ def cs_norms(cfg, w2, s2):
 
 
 def cs_tables(cfg, w2, s2):
-    """ZMoeConfig.slab_cs: the op's packed W2 -> (s [E, H], sl [H] int32: cs_exponents of its row norms, s cut where a
-    folded byte would go below CS_FLOOR; buf uint8, cfg.cs_bytes: the reducers' tables; fold uint8 or None).
+    """The tables and the fold of ZMoeConfig.slab_cs: the op's packed W2 -> (s, sl, buf, fold).  s [E, H] and sl [H]
+    are the int32 cs_exponents of its row norms, with s cut where a folded byte would go below CS_FLOOR.  buf (uint8,
+    cfg.cs_bytes) holds the reducers' tables, and fold is uint8 or None.
       buf: CS_HDR bytes   dword 0: bit 1 if sl != 0 anywhere, bit 0 if s != sl in a row that is not zero (a row without
                           energy makes partials of 0 whatever its factor: it never asks for the per-route copy.  An
                           all-zero expert with scale bytes below CS_FLOOR has its exponents cut to 0 and would
                           otherwise put all E experts on that copy)
            4 H bytes      the layer's factors, fp32 [H / 8 slots][8] = 2^sl in the slot's order
            4 E H bytes    the experts' own factors, fp32 [E][H / 8][8] = 2^(s - sl)
-      fold: None when every exponent is 0 (the kernel then reads the caller's scales); else E x s2_bytes of E8M0 scales
+      fold: None when every exponent is 0 (the kernel then reads the caller's scales), else E x s2_bytes of E8M0 scales
            in the kernel's layout with s[e, c] subtracted from every byte in 1 .. 254 of row (e, c): the kernel of a
            slab_cs build reads them in place of s2 (an MXFP4 scale block is 32 weights of ONE row: the sweeps then make
            2^-s x the partial, exactly, with plain q15's instructions).
-    cfg.slab_cs = 2 / 3 (measurements): bit 1 / bits 1 and 0 of the header are set and the fold is a copy, whatever the
-    exponents are.  Nothing of the caller's tensors is written."""
+    With cfg.slab_cs = 2 / 3 (measurements), bit 1 / bits 1 and 0 of the header are set and the fold is a copy,
+    whatever the exponents are.  Nothing of the caller's tensors is written."""
     n2, low = cs_norms(cfg, w2, s2)
     s, sl = cs_exponents(n2)
     s = torch.minimum(s, (low - CS_FLOOR).clamp(0, CS_SMAX).to(torch.int32))
@@ -286,8 +297,9 @@ def cs_tables(cfg, w2, s2):
 
 
 def compile_only(cfg: ZMoeConfig, compute=True, p1kt=False, p1skew=()):
-    """Compile the kernels of a build without running them (ISA dumps: FLYDSL_DUMP_IR=1 FLYDSL_DUMP_DIR=...): the compute
-    kernel (compute=False: not), the plan tail and, with cfg.plan_one, the one-launch plan kernel (p1kt: its debug build)."""
+    """Compile the kernels of a build without running them (for ISA dumps: FLYDSL_DUMP_IR=1 FLYDSL_DUMP_DIR=...).  The
+    kernels are the compute kernel (not with compute=False), the plan tail and, with cfg.plan_one, the one-launch plan
+    kernel (with p1kt, its debug build)."""
     s = torch.cuda.current_stream()
     if compute:
         compile_zmoe(cfg)._compile_only(*([0] * 15), 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, s)
@@ -302,9 +314,10 @@ def compile_only(cfg: ZMoeConfig, compute=True, p1kt=False, p1skew=()):
 
 
 def grid_slices(n_tiles, U, g, cus=256, seam=24):
-    """Host mirror of the kernel's grid rule (auto): the equal slices every tile is cut into (each a workgroup), or
-    0: the equal-unit cut of the whole grid (direct plan) / the plan's cut by work (sorter plan).  With the sorter
-    plan the rule also needs tiles of near-equal cost (kernel/cut.py: near_equal)."""
+    """Host mirror of the kernel's grid rule (auto).  It returns the number of equal slices that every tile is cut
+    into (each a workgroup), or 0 when the call takes the equal-unit cut of the whole grid (direct plan) or the
+    plan's cut by work (sorter plan).  With the sorter plan the rule also needs tiles of near-equal cost
+    (near_equal in kernel/cut.py)."""
     kf = g // max(n_tiles, 1)
     kq = 1
     for j in range(1, U.bit_length()):
@@ -318,17 +331,18 @@ def grid_slices(n_tiles, U, g, cus=256, seam=24):
 
 
 def pass_cut_share(n_tiles, U, g, pcut, cus=256, seam=24):
-    """Host mirror of the pass-aligned cut (ZMoeConfig.pass_cut, direct plan, g = None): units per share, or 0 when
-    the call does not take it (aligned by the grid rule, more tiles than workgroups, or switched off: pcut = 0).
-    Rank w then owns the units [w s, (w + 1) s) of T = n_tiles U, on ceil(T / s) workgroups."""
+    """Host mirror of the pass-aligned cut (ZMoeConfig.pass_cut, direct plan, g = None).  It returns the units per
+    share s, or 0 when the call does not take the cut (aligned by the grid rule, more tiles than workgroups, or
+    switched off with pcut = 0).  With the cut, rank w owns the units [w s, (w + 1) s) of T = n_tiles U, on
+    ceil(T / s) workgroups."""
     if not pcut or not 0 < n_tiles <= g or grid_slices(n_tiles, U, g, cus, seam):
         return 0
     return max(pcut * -(-n_tiles * U // (pcut * g)), pcut)
 
 
 def grid_rule(n_tiles, U, g, cus=256, seam=24):
-    """The workgroups that work under the grid rule, of a grid of g, when the units are cut equally (the direct
-    plan; with the sorter plan the cut table decides when the rule does not align)."""
+    """The number of workgroups of a grid of g that work under the grid rule when the units are cut equally, as
+    in the direct plan.  With the sorter plan the cut table decides when the rule does not align."""
     kq = grid_slices(n_tiles, U, g, cus, seam)
     return n_tiles * kq if kq else max(1, min(g, n_tiles * U))
 
@@ -388,7 +402,8 @@ _STREAMS = {}
 
 
 def _current_stream(index):
-    """torch.cuda.current_stream() without a new Stream per call (2.1 of 80 microseconds at M = 1, first system)."""
+    """torch.cuda.current_stream() without a new Stream per call.  Making one per call cost 2.1 of 80 microseconds
+    at M = 1 on the first system."""
     sd = torch._C._cuda_getCurrentStream(index)
     st = _STREAMS.get(sd)
     if st is None:
@@ -415,9 +430,10 @@ STAMP_MAX = 0x7FFFFFF0  # the plan stamp of the duplicate check starts again her
 
 
 def _route_tensors(topk_ids, topk_w):
-    """The routing as the kernels read it: contiguous int32 ids and float32 weights.  Anything else (int64 ids from
-    torch.topk, a strided view) is converted here; passed on as it is, it would be read as int32 words: a wrong y
-    with status 0 (measured before this conversion existed).  Nothing is done for tensors that are already right."""
+    """The routing as the kernels read it, which is contiguous int32 ids and float32 weights.  Anything else (int64
+    ids from torch.topk, a strided view) is converted here.  Passed on as it is, it would be read as int32 words and
+    give a wrong y with status 0, which we measured before this conversion existed.  Nothing is done for tensors
+    that are already right."""
     if topk_ids.dtype != torch.int32 or not topk_ids.is_contiguous():
         topk_ids = topk_ids.to(torch.int32).contiguous()
     if topk_w.dtype != torch.float32 or not topk_w.is_contiguous():
@@ -430,8 +446,8 @@ _BACKOFF_RNG = random.SystemRandom()  # the system's entropy at every draw: no s
 
 
 def _backoff_draw(bound_s):
-    """cfg.backoff: a time in [0, bound_s), so that two processes that reached this line at the same instant draw
-    different waits."""
+    """A time in [0, bound_s) for cfg.backoff, drawn so that two processes that reached this line at the same
+    instant draw different waits."""
     return _BACKOFF_RNG.random() * bound_s
 
 
@@ -441,11 +457,12 @@ class ZMoe:
     Wg, Wu [E, I, H] and W2 [E, H, I] are indexed by GLOBAL expert id, also when an expert_mask is used.
 
     y = op(x, topk_ids, topk_w, g=256)  plans, launches, synchronizes and checks (finish()).
-    Unchecked use: op(..., check=False) any number of times, then op.finish(); a deadline can then only be
-    repaired for the last launch, for earlier ones finish() raises.
-    Deferred check: op(..., check="next") returns right after the launch (no synchronization, no read-back); the
-    status word of that launch is read at the start of the next call on this op (or by finish()): a failure of the
-    earlier launch is repaired there if it was the only unchecked one (same rules as finish()), else raised.
+    For unchecked use, call op(..., check=False) any number of times and then op.finish().  A deadline can then
+    only be repaired for the last launch, and for earlier ones finish() raises.
+    For a deferred check, op(..., check="next") returns right after the launch, without synchronization or
+    read-back.  The status word of that launch is read at the start of the next call on this op (or by finish()).
+    A failure of the earlier launch is repaired there if it was the only unchecked one (same rules as finish()),
+    and is raised otherwise.
     """
 
     check = True  # __call__ ends with finish()
@@ -457,13 +474,13 @@ class ZMoe:
     _inflight = {}  # device -> stream of the last Z-MoE launch of this process
 
     def __init__(self, cfg: ZMoeConfig, Wg=None, Wu=None, W2=None, share=None, packed=None, alloc=None):
-        """alloc (default None: every work buffer is its own torch allocation): a callable nbytes -> contiguous uint8
-        tensor on the weights' device.  Then ALL work buffers of this op (slab plane, h scratch, plan tables, flags,
-        sorter output) are views of ONE such arena at fixed offsets (every buffer starts on a 2 MiB multiple), so
-        the caller decides where they live.  Results do not depend on it.
+        """alloc: a callable nbytes -> contiguous uint8 tensor on the weights' device.  With it, ALL work buffers of
+        this op (slab plane, h scratch, plan tables, flags, sorter output) are views of ONE such arena at fixed
+        offsets (every buffer starts on a 2 MiB multiple), so the caller decides where they live.  Results do not
+        depend on it.  With the default None every work buffer is its own torch allocation.
         share: another ZMoe of the same shape whose preshuffled weights are reused (e.g. a ktime build).
         packed (w_dtype "fp4", instead of Wg / Wu / W2): (w1, s1, w2, s2) uint8, the tensors moe_2stage_a16wmix
-        takes: w1 = shuffle_weight(codes [E*2I, H/2]) (rows of an expert: I gate, then I up), w2 =
+        takes.  They are w1 = shuffle_weight(codes [E*2I, H/2]) (the rows of an expert are I gate, then I up), w2 =
         shuffle_weight(codes [E*H, I/2]), s1 / s2 = e8m0_shuffle of the E8M0 scales [E*2I, H/32] / [E*H, I/32]."""
         self.cfg = cfg
         self.alloc = alloc
@@ -614,17 +631,18 @@ class ZMoe:
             self._mkptr = self.ps.data_ptr() + (self.ps.numel() - mask_words(cfg.E)) * 4  # the expert mask bits behind the plan slots
 
     def _lock_ok(self, M, g, n_tiles_ub):
-        """cfg.lock_on: the rule is on for a call of M tokens on a grid of g (its arithmetic holds: kernel/cut.py
-        lock_fits, remembered per (M, g); ZMoe.lock_rule)."""
+        """Whether the rule of cfg.lock_on is on for a call of M tokens on a grid of g.  That is the case when
+        its arithmetic holds (kernel/cut.py lock_fits, remembered per (M, g)) and ZMoe.lock_rule is set."""
         lock = self._lock_fit.get((M, g))
         if lock is None:
             lock = self._lock_fit[M, g] = 1 if ZC.lock_fits(M, g, ZC.lock_cb(self.cfg.U, self.cfg.nm, self.cost), self.cfg.nm, n_tiles_ub) else 0
         return bool(lock) and ZMoe.lock_rule
 
     def _lock_p1_ok(self, M, g, n_tiles_ub):
-        """cfg.lock_on, the one-launch plan: the rule's arithmetic holds for a call of M tokens on a grid of g (_lock_ok
-        without the host's switch) and the lock line of such a call fits the tables and the 32-bit cut arithmetic
-        (asserted the first time); remembered per (M, g) until the buffers are made again (_buffers)."""
+        """The check of cfg.lock_on for the one-launch plan.  It is true when the rule's arithmetic holds for a call of
+        M tokens on a grid of g (_lock_ok without the host's switch), and it asserts the first time that the lock line
+        of such a call fits the tables and the 32-bit cut arithmetic.  A true result is remembered per (M, g) until
+        the buffers are made again (_buffers)."""
         lock = self._lock_fit.get((M, g))
         if lock is None:
             lock = self._lock_fit[M, g] = 1 if ZC.lock_fits(M, g, ZC.lock_cb(self.cfg.U, self.cfg.nm, self.cost), self.cfg.nm, n_tiles_ub) else 0
@@ -636,15 +654,16 @@ class ZMoe:
         return True
 
     def _lws_words(self, M):
-        """cfg.lock_on: dwords of the sorter's workspace for M tokens (the layout of FlyDSL's multiphase path)."""
+        """Dwords of the sorter's workspace for M tokens (cfg.lock_on, the layout of FlyDSL's multiphase path)."""
         c = self.cfg
         return (c.E * (-(-M // c.BM) * c.BM) + 3) // 4 + c.E + 1
 
     def _lock_plan(self, topk_ids, topk_w, expert_mask, g):
-        """cfg.lock_on: the plan with lock-step row pieces.  The count kernels of FlyDSL's sorter (its multiphase
-        path: one kernel up to 2048 tokens, three above; kernel/sorter.py's copy) fill the workspace; then ONE host call
-        launches the lock sorter (the rule and the scatter, compile_lock_sort) and the plan tail.  Same host calls and
-        kernel launches as the plan without lock_on."""
+        """Make the plan with lock-step row pieces (cfg.lock_on).  The count kernels of FlyDSL's sorter fill the
+        workspace.  They are the kernels of its multiphase path (one kernel up to 2048 tokens, three above) in
+        kernel/sorter.py's copy.  ONE host call then launches the lock sorter (the rule and the scatter,
+        compile_lock_sort) and the plan tail.  The host calls and kernel launches are the same as for the plan
+        without lock_on."""
         cfg, M, d = self.cfg, topk_ids.shape[0], self.dev
         E, K, BM = cfg.E, cfg.K, cfg.BM
         mod = ZS.module()
@@ -693,22 +712,24 @@ class ZMoe:
         _run(self.plan_tail, *args, (M * K + 255) // 256 if cfg.DUP else 1, _current_stream(self._didx))
 
     def _cs_ver(self):
-        """cfg.slab_cs: the version counters of the packed (w2, s2): torch counts every in-place operation on a tensor
-        or on a view of it.  None: tensors made in inference mode have no counter (nothing can be followed)."""
+        """The version counters of the packed (w2, s2), for cfg.slab_cs.  torch counts every in-place operation on a
+        tensor or on a view of it.  The result is None for tensors made in inference mode, which have no counter, so
+        nothing can be followed."""
         if self.w2.is_inference() or self.s2.is_inference():
             return None
         return (self.w2._version, self.s2._version)
 
     def _cs_sync(self, force=False):
-        """cfg.slab_cs: this build's tables, folded scales and kernel arguments for the packed W2 AS IT IS NOW.
+        """Set this build's tables, folded scales and kernel arguments of cfg.slab_cs for the packed W2 AS IT IS NOW.
         The exponents are made from the caller's packed tensors and the fold is a copy of its scales.  A caller that
-        writes other weights into the SAME tensors would get the output of exponents that no longer fit them (measured:
-        512 of 512 elements of a column outside the tolerance, err / tol 7,482) where the default and plain q15 follow
-        its tensors.  So compute() compares the tensors' version counters at every launch
-        (two attribute reads) and comes here when one moved: the tables and the fold are made again (cs_tables) in
-        front of that launch, the tables into the buffer they have; the builds that share them (`share`) see the
-        counters at their own next launch and take the new pointers here.  force (ZMoeOp.cs_remake): made again
-        whatever the counters say: for a write they do not count (see ZMoeOp)."""
+        writes other weights into the SAME tensors would get the output of exponents that no longer fit them,
+        whereas the default and plain q15 follow its tensors.  We measured 512 of 512 elements of a column outside
+        the tolerance in that case, with err / tol 7,482.  compute() therefore compares the tensors' version counters
+        at every launch (two attribute reads) and comes here when one moved.  The tables and the fold are then made
+        again (cs_tables) in front of that launch, and the tables go into the buffer they have.  The builds that
+        share them (`share`) see the counters at their own next launch and take the new pointers here.  With force
+        (ZMoeOp.cs_remake) they are made again whatever the counters say, which is for a write that the counters do
+        not count (see ZMoeOp)."""
         h = self._csh
         ver = self._cs_ver()
         if force or "buf" not in h or h["ver"] != ver:
@@ -728,7 +749,7 @@ class ZMoe:
         self._csp, self._csv = self.cst.data_ptr(), ver
 
     def _expert_map(self, mask):
-        """Local (sorter) -> global expert id for an expert mask; cached per mask tensor version."""
+        """Local (sorter) -> global expert id for an expert mask, cached per mask tensor version."""
         if mask is None:
             return 0, 0
         key = (mask.data_ptr(), mask._version)
@@ -739,8 +760,8 @@ class ZMoe:
         return self._emap[1].data_ptr(), self._emap[1].numel()
 
     def _mask_bits(self, mask):
-        """The expert mask of the direct plans: a bit per expert behind the plan slots; rewritten only when the mask
-        tensor (or its version) changes."""
+        """Write the expert mask of the direct plans, a bit per expert behind the plan slots.  It is rewritten only
+        when the mask tensor (or its version) changes."""
         key = None if mask is None else (mask.data_ptr(), mask._version)
         if key == self._mkey:
             return
@@ -759,9 +780,10 @@ class ZMoe:
         self._mkey = key
 
     def _serialise(self, launch):
-        """No kernel of a Z-MoE call runs while the compute launch of another stream is in flight: two compute
-        launches can starve each other (module docstring), and a plan whose two kernels ran next to a compute
-        launch was wrong in 8 of 300 calls (measured, first system; 0 of 600 when serialized)."""
+        """No kernel of a Z-MoE call runs while the compute launch of another stream is in flight, because two
+        compute launches can starve each other (module docstring) and a plan whose two kernels ran next to a
+        compute launch was wrong in 8 of 300 calls.  We measured this on the first system, where the plan was
+        wrong in 0 of 600 calls when serialized."""
         stream = _current_stream(self._didx)
         if ZMoe.serialize:
             last = ZMoe._inflight.get(self.dev)
@@ -772,11 +794,12 @@ class ZMoe:
         return stream
 
     def plan(self, topk_ids, topk_w, expert_mask=None, g=None, dedup=False):
-        """Sorter launch + plan tail.  topk_ids i32 [M, K], topk_w f32 [M, K]; expert_mask i32 [E] (0 = routes
-        to that expert are dropped).  g: the grid the cut table is made for (None: one workgroup per CU); compute()
-        at another grid remakes the table (one more tiny launch).
+        """Launch the sorter and the plan tail.  topk_ids is i32 [M, K], topk_w is f32 [M, K] and expert_mask is
+        i32 [E] (0 = routes to that expert are dropped).
+        g: the grid the cut table is made for (None: one workgroup per CU).  compute() at another grid remakes the
+        table (one more tiny launch).
         dedup (finish() only): topk_w already carries, in every slot, the sum over the slots of its token that name
-        the same expert; the plan's duplicate check is off for this plan."""
+        the same expert, and the plan's duplicate check is off for this plan."""
         cfg, M = self.cfg, topk_ids.shape[0]
         topk_ids, topk_w = _route_tensors(topk_ids, topk_w)
         self._route = (topk_ids, topk_w, expert_mask)
@@ -844,7 +867,8 @@ class ZMoe:
              self.rmeta.data_ptr(), emap, self.cuts.data_ptr(), self._plan_M, nmap, g, grid, _current_stream(self._didx))  # fmt: skip
 
     def sorter_blocks(self):
-        """Real 16-row blocks of every BM-row tile of the last sorter run (reads the sorter's output: synchronizes)."""
+        """Real 16-row blocks of every BM-row tile of the last sorter run.  The call reads the sorter's output and
+        therefore synchronizes."""
         c = self.cfg
         nt = int(self.num_valid[0].item()) // c.BM
         sid = (self.sorted_ids[: nt * c.BM].view(nt, c.nm, 16)[:, :, 0] & 0xFFFFFF) < self._plan_M
@@ -855,7 +879,8 @@ class ZMoe:
         return self.sorter_blocks()
 
     def schedule(self, g=None):
-        """Host view of the schedule of the last sorter plan at grid size g (reads the plan: synchronizes)."""
+        """Host view of the schedule of the last sorter plan at grid size g.  The call reads the plan and
+        therefore synchronizes."""
         c = self.cfg
         nme = self.tile_blocks()
         gg = c.CUS if g is None else g
@@ -865,9 +890,10 @@ class ZMoe:
 
     def compute(self, x, y, g=None, direct=None, expert_mask=None):
         """The one compute launch (asynchronous).  Call finish() before using y.
-        g: the grid; None: one workgroup per CU, the kernel picks how many of them work (the grid rule: grid_slices).
-        direct = (topk_ids, topk_w): the kernel plans by itself (cfg.direct_ok(M)), dropping the routes to experts
-        that expert_mask disables; else the last plan() is used (its mask was given to plan())."""
+        g: the grid.  With None there is one workgroup per CU, and the kernel picks how many of them work (the grid
+        rule, grid_slices).
+        direct = (topk_ids, topk_w): the kernel plans by itself (cfg.direct_ok(M)) and drops the routes to experts
+        that expert_mask disables.  Otherwise the last plan() is used (its mask was given to plan())."""
         cfg, M = self.cfg, x.shape[0]
         if self._csv is not None and (self.w2._version != self._csv[0] or self.s2._version != self._csv[1]):
             self._cs_sync()  # slab_cs: the caller changed the packed W2 in place: its tables and the fold again, then this launch
@@ -916,10 +942,10 @@ class ZMoe:
 
     def status(self):
         """Sticky status word: 1 = a reducer gave up waiting for worker flags (y is incomplete); 2 = the direct plan does
-        not apply; 4 = no cut table for this grid; 8 = half-precision slab: a sum was not finite (see finish());
-        32 (cfg.plan_one; kept in the dup word as the negative epoch of the plan) = the one-launch plan did not complete;
-        16 (cfg.DUP; kept in the dword behind the status word, as the stamp of the plan that found it) = a token
-        names an enabled expert twice in a sorter-plan launch that finish() has not repaired: y of that launch is wrong."""
+        not apply; 4 = no cut table for this grid; 8 = with the half-precision slab, a sum was not finite (see finish());
+        32 (cfg.plan_one, kept in the dup word as the negative epoch of the plan) = the one-launch plan did not complete;
+        16 (cfg.DUP, kept in the dword behind the status word as the stamp of the plan that found it) = a token names
+        an enabled expert twice in a sorter-plan launch that finish() has not repaired, so y of that launch is wrong."""
         last = ZMoe._inflight.get(self.dev)  # the read-back waits for its own stream; anything else: synchronize
         if last is None or not ZMoe.serialize or last is not _current_stream(self._didx):
             torch.cuda.synchronize()
@@ -930,8 +956,9 @@ class ZMoe:
         return self._st0.item()
 
     def _backoff(self, attempt):
-        """cfg.backoff, only on the way to a relaunch after a flag-wait deadline (status 1, or the one-launch plan's
-        P1_FAIL): sleep a random time below backoff_ms (first relaunch of the call) or twice that (second)."""
+        """With cfg.backoff, sleep a random time below backoff_ms before the first relaunch of the call, or below
+        twice that before the second.  This happens only on the way to a relaunch after a flag-wait deadline
+        (status 1, or the one-launch plan's P1_FAIL)."""
         if not self.cfg.backoff:
             return
         t = _backoff_draw(1e-3 * self.cfg.backoff_ms * (1 << attempt))
@@ -941,7 +968,7 @@ class ZMoe:
 
     def finish(self):
         """Synchronize and check.  If a flag wait hit the deadline (another waiting kernel was co-resident),
-        relaunch on the now idle device; raise if that is impossible or does not help."""
+        relaunch on the now idle device, and raise if that is impossible or does not help."""
         self._defer = False
         if self._cap is None:  # nothing was ever launched
             return

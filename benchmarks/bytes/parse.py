@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
-"""One counter run of pmc.sh -> counters per run and kernel.
+"""This script reads one counter run of pmc.sh and prints the counters per run and kernel.
 
-What it shows. For every call of the driver and every kernel it launched: the counter values of its dispatches.
-From the read requests by size and the write requests follow the bytes that passed between the L2 and memory.
+For every call of the driver and every kernel it launched, the script shows the counter values of the kernel's
+dispatches. The bytes that passed between the L2 and memory follow from the read requests by size and from the
+write requests.
 
 It reads <dir>/run.log (the `RUN`, `CAL` and `CLK` lines of drv.py or cal.py) and the counter file that rocprofv3
-wrote under <dir> (*counter_collection.csv; time stamps also from *kernel_trace.csv). Every dispatch is attributed
-to a (run, call) twice:
+wrote under <dir> (*counter_collection.csv). Time stamps are also taken from *kernel_trace.csv. Every dispatch is
+attributed to a (run, call) twice:
 
     by time    its start lies between the clock readings of a call (CLOCK_BOOTTIME; the offset to the profiler's
                clock comes from the CLK line when the profiler stamps another clock)
     by order   the dispatches up to and including the n-th launch of the call's last kernel (`zmoe`, `gemm2_*`)
                are call n
 
-and the line `attribution` compares the two. Per run and kernel it prints the dispatches per call and, per counter,
-the mean over the last --last calls of the sum over the kernel's dispatches of one call. us_prof is the kernel's
-time between the profiler's stamps: dispatches are serialized by the profiler, so it is the split of a call
-between its kernels and not a call time. For a calibration run (cal.py) it prints one `CAL` line per launch.
+The line `attribution` compares the two. Per run and kernel the script prints the dispatches per call and, per
+counter, the mean over the last --last calls of the sum over the kernel's dispatches of one call. us_prof is the
+kernel's time between the profiler's stamps. The profiler serializes the dispatches, so us_prof is the split of a
+call between its kernels and is not a call time. For a calibration run (cal.py) the script prints one `CAL` line
+per launch.
 
-Needs Python only; no GPU. Time: seconds.
+The script needs Python only and no GPU, and it runs in seconds.
 
     python benchmarks/bytes/parse.py out/z_r --json out/z_r.json
 """
@@ -70,8 +72,8 @@ def load(d):
 
 
 def clock_shift(disp, wins, clk):
-    """The profiler's timestamps minus CLOCK_BOOTTIME: 0, or the offset of the clock (monotonic, realtime) under which
-    the most dispatches start inside a call window."""
+    """The profiler's timestamps minus CLOCK_BOOTTIME. This is 0, or the offset of the clock (monotonic, realtime)
+    under which the most dispatches start inside a call window."""
     ts = sorted(q["t0"] for q in disp.values() if q["t0"] is not None)
     if not ts or not wins:
         return None, 0

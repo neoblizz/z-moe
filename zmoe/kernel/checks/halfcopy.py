@@ -1,32 +1,33 @@
-"""Miscompile detector: finds, in the final ISA of a kernel, the use of a kernel argument that was never stored.
+"""This module is the miscompile detector, which reads the final ISA of a kernel and finds the use of a kernel
+argument that was never stored.
 
     python -m zmoe.kernel.checks.halfcopy FILE.s [FILE.s ...]      exit status 1 if a file has a CONFIRMED use
 
 The defect it looks for is LLVM issue llvm/llvm-project#225054 (compiler_patches/README.md).  LLVM merges the
-kernel-argument loads into wide scalar registers (s_load_dwordx4 / x8 / x16: two to eight arguments in one
+kernel-argument loads into wide scalar registers (s_load_dwordx4 / x8 / x16, with two to eight arguments in one
 register).  When such a register is split and spilled (to lanes of a VGPR), a split copies only PART of it (the
-arguments that are live there) and the WHOLE register is spilled: the other lanes of the spill slot receive whatever
-the scalar registers held.  That is by itself legal and common (the default builds have several): the compiler may
-store dead lanes.  It is a miscompile when such a lane is reloaded and USED.
+arguments that are live there) and the WHOLE register is spilled, so the other lanes of the spill slot receive
+whatever the scalar registers held.  That is by itself legal, because the compiler may store dead lanes, and it is
+common (the default builds have several).  It is a miscompile when such a lane is reloaded and USED.
 
 The analysis is a forward dataflow over the final ISA.  Every scalar register and every spill lane carries a tag.
 ("K", offset) is the kernel-argument dword at that byte offset.  ("T", line) is a value computed at that line.
-("S", offset, line) is STALE: a lane that stands for argument dword `offset` of a merged argument register but was
-filled at `line` from a register that held something else.  Its neighbors in the spill group hold the consecutive
-argument dwords.  A group is a run of consecutive lanes written from consecutive scalar registers; a group with ONE
-argument dword, in front, is a buffer resource made from an argument and is skipped.  Stale tags follow reloads,
-moves and re-spills.  At a join a value is stale only if it is the same stale lane on every path, so a report is
-definite, and a use that is stale on some paths only can be missed.  Reported: every instruction that READS a stale
-value (anything but a move, a spill or a reload), i.e. that computes with an argument that was never stored.  Only
-the reads that confirmed() keeps set the exit status.
+("S", offset, line) is STALE, that is, a lane that stands for argument dword `offset` of a merged argument register
+but was filled at `line` from a register that held something else.  Its neighbors in the spill group hold the
+consecutive argument dwords.  A group is a run of consecutive lanes written from consecutive scalar registers.  A
+group with ONE argument dword, in front, is a buffer resource made from an argument and is skipped.  Stale tags
+follow reloads, moves and re-spills.  At a join a value is stale only if it is the same stale lane on every path, so
+a report is definite, and a use that is stale on some paths only can be missed.  The detector reports every
+instruction that READS a stale value (anything but a move, a spill or a reload), i.e. that computes with an argument
+that was never stored.  Only the reads that confirmed() keeps set the exit status.
 
-One limit: the detector reads the first function of a listing (parse() stops at the first `.size` directive), so a
-second kernel in the same listing is not read.  checks/guard.py hands it every function of a listing as a listing of
-its own.
+One limit is that the detector reads the first function of a listing (parse() stops at the first `.size` directive),
+so a second kernel in the same listing is not read.  checks/guard.py hands it every function of a listing as a
+listing of its own.
 
-Python only: no GPU and no FlyDSL.  The input is the listing FlyDSL writes as NN_final_isa.s with FLYDSL_DUMP_IR=1 or
-FLYDSL_DEBUG_DUMP_ASM=1 (directory: FLYDSL_DUMP_DIR).  checks/guard.py does this for every build before its first
-launch."""
+The detector is plain Python and runs without a GPU and without FlyDSL.  The input is the listing FlyDSL writes as
+NN_final_isa.s with FLYDSL_DUMP_IR=1 or FLYDSL_DEBUG_DUMP_ASM=1 (in the directory that FLYDSL_DUMP_DIR names).
+checks/guard.py does this for every build before its first launch."""
 import re
 import sys
 
@@ -172,10 +173,10 @@ def analyse(path):
 
 
 def confirmed(uses):
-    """The uses that cannot be a reused spill slot: the stale lane stands for the HIGH dword of an 8-byte argument and is
-    masked to 16 bits, which is how the high half of an address enters a buffer resource (`s_and_b32 d, s, 0xffff`).
-    (A lane of a dead argument may be given to another scalar; its reads then show up as uses of a "stale" lane: the
-    working builds have such reports, never one of this form.)"""
+    """The uses that cannot be a reused spill slot.  In such a use the stale lane stands for the HIGH dword of an 8-byte
+    argument and is masked to 16 bits, which is how the high half of an address enters a buffer resource
+    (`s_and_b32 d, s, 0xffff`).  (A lane of a dead argument may be given to another scalar, and its reads then show up
+    as uses of a "stale" lane.  The working builds have such reports, but never one of this form.)"""
     return [u for u in uses if u[3][1] % 8 == 4 and re.fullmatch(r"s_and_b32 s\d+, s\d+, 0xffff", u[1]) and int(u[1].split(",")[1].strip()[1:]) == u[2]]
 
 

@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
-"""Hash the outputs of 94 calls and compare them with the published hashes, bit for bit.
+"""This script hashes the outputs of 94 calls and compares them, bit for bit, with the published hashes.
 
-What it shows. The kernel in this tree computes the same output bits as the kernel the numbers of this repository
-were measured with. The 94 calls are on the DeepSeek-V3 layer with MXFP4 weights: 40 at the 4,096-token balanced
-point (5 seeds, 8 grid sizes), 12 at two points with replayed routing (3 seeds, 2 grid sizes) and 42 over token
-counts from 1 to 4,096 with replayed, uniform and balanced routing (2 seeds). Every call writes into an output
-filled with NaN. The script prints how many calls equal the reference, the sha256 over all outputs in call order,
-and the first call that differs. The default hashes to 405685edc9372bf9 and the fast variant (--fast) to
-84c25d0805248bac.
+The script shows that the kernel in this tree computes the same output bits as the kernel the numbers of this
+repository were measured with. The 94 calls are on the DeepSeek-V3 layer with MXFP4 weights. Of these, 40 are at
+the 4,096-token balanced point (5 seeds, 8 grid sizes). Another 12 are at two points with replayed routing
+(3 seeds, 2 grid sizes). The other 42 cover token counts from 1 to 4,096 with replayed, uniform and balanced
+routing (2 seeds). Every call writes into an output filled with NaN. The script prints how many calls equal the
+reference, the sha256 over all outputs in call order, and the first call that differs. The default hashes to
+405685edc9372bf9 and the fast variant (--fast) to 84c25d0805248bac.
 
 The reference holds for the torch build that made the inputs. The weights are drawn by a torch generator on the
-GPU, and another torch build can draw other values. The reference file names its build; on another one, write a
+GPU, and another torch build can draw other values. The reference file names its build. On another build, write a
 reference from the default (--write-ref FILE) and compare a variant against it (--ref FILE).
 
-Needs: one MI355X with about 35 GB free, FlyDSL, and the routing trace for the 30 calls with replayed routing
-(--trace FILE or the environment variable ZMOE_ROUTING_TRACE; docs/09-reproduce.md).
-Time: 2 minutes for the default and 4 for the fast variant when the kernels are in FlyDSL's cache.
+The script needs one MI355X with about 35 GB free, FlyDSL, and the routing trace for the 30 calls with replayed
+routing (--trace FILE or the environment variable ZMOE_ROUTING_TRACE, see docs/09-reproduce.md).
+A run takes 2 minutes for the default and 4 for the fast variant when the kernels are in FlyDSL's cache.
 
     python benchmarks/output_bits.py --trace routing_trace.npz
     python benchmarks/output_bits.py --fast --trace routing_trace.npz
 
-Exit status: 0 when every call equals the reference, 1 otherwise.
+The exit status is 0 when every call equals the reference and 1 otherwise.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ SIZES = (1, 4, 16, 64, 256, 512, 1024, 2048, 4096)
 
 
 def calls():
-    """The 94 calls: (kind, tokens, routing, seed, grid)."""
+    """The 94 calls as (kind, tokens, routing, seed, grid)."""
     pts = [("showcase", 4096, "balanced", (0, 1, 2, 100, 200), GRIDS),
            ("secondary", 2048, "replay:prefill", (13, 100, 101), (None, 256)),
            ("secondary", 64, "replay:decode", (14, 100, 101), (None, 256))]  # fmt: skip

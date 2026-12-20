@@ -1,18 +1,18 @@
-"""MoEFFN: the MoE feed-forward layer as a torch module.
+"""This module defines MoEFFN, the MoE feed-forward layer as a torch module.
 
     layer = MoEFFN.from_weights(gate, up, down, top_k=8)
     y = layer(x, topk_ids, topk_weights)
 
-On an MI355X with FlyDSL a call runs the Z-MoE kernel: one launch for up to 256 tokens, a plan
-launch and the compute launch above that. On any other machine it is the fp64 reference of
-`zmoe.reference`, rounded to bf16: the output that the kernel is checked against, at the speed of
-a loop over the experts.
+On an MI355X with FlyDSL a call runs the Z-MoE kernel. A call of up to 256 tokens is one launch,
+and a larger call is a plan launch and the compute launch. On any other machine a call computes
+the fp64 reference of `zmoe.reference` and rounds it to bf16. This is the output that the kernel
+is checked against, and it is computed at the speed of a loop over the experts.
 
 The kernel is built per tile height, and the first call that needs a height compiles its build.
 Before that build is launched, the guard of `zmoe.kernel.checks` reads its instruction listing,
-which takes one more compile: the first call of a small layer (H 256, I 256) took 6.5 s with
-bf16 weights and 11.6 s with MXFP4 weights on system B on day 9, and 53 to 62 s at 4,096 tokens
-of DeepSeek-V3's shape. Later calls of that height run the compiled build.
+which takes one more compile. On system B on day 9 the first call of a small layer (H 256, I 256)
+took 6.5 s with bf16 weights and 11.6 s with MXFP4 weights. The first call at 4,096 tokens of
+DeepSeek-V3's shape took 53 to 62 s there. Later calls of that height run the compiled build.
 """
 
 from __future__ import annotations
@@ -35,28 +35,28 @@ class MoEFFN(torch.nn.Module):
 
         y_t = sum_e g_te * W2_e (silu(Wg_e x_t) * (Wu_e x_t))
 
-    Token t has `top_k` routes: the experts `topk_ids[t]` with the weights g = `topk_weights[t]`.
-    Wg_e and Wu_e are the gate and up projections of expert e, [I, H]; W2_e is its down
-    projection, [H, I]. The activation is SiLU, the only one the kernel has.
+    Token t has `top_k` routes, which are the experts `topk_ids[t]` with the weights
+    g = `topk_weights[t]`. Wg_e and Wu_e are the gate and up projections of expert e, [I, H], and
+    W2_e is its down projection, [H, I]. The activation is SiLU, the only one the kernel has.
 
-    Sizes: `hidden_size` and `intermediate_size` are multiples of 64 (of 128 with MXFP4 weights),
-    `top_k` is 1 to 127, and the gate and up weights of one expert stay below 2 GiB.
+    `hidden_size` and `intermediate_size` must be multiples of 64 (of 128 with MXFP4 weights),
+    `top_k` must be 1 to 127, and the gate and up weights of one expert must stay below 2 GiB.
 
     weight_format: "bf16" or "mxfp4". With bf16 the module holds `gate`, `up` [E, I, H] and
     `down` [E, H, I] as buffers. The kernel works on a copy of them in its own load order, so
-    the weights are in memory twice (DeepSeek-V3: 2 x 22.5 GB) until `release_weights()`. With
-    MXFP4 the module holds the four packed tensors of `zmoe.pack_mxfp4` as buffers `w1`, `s1`,
-    `w2`, `s2`, and the kernel reads them in place.
+    the weights are in memory twice (2 x 22.5 GB for DeepSeek-V3) until `release_weights()` is
+    called. With MXFP4 the module holds the four packed tensors of `zmoe.pack_mxfp4` as buffers
+    `w1`, `s1`, `w2`, `s2`, and the kernel reads them in place.
 
     fast: True selects the faster variant of the kernel. It applies to MXFP4 weights and changes
     nothing with bf16 weights. Partial outputs are stored in 16 bits in place of 32, so the last
-    bits of y differ from the default's; two equal calls still return equal bits. The variant
-    keeps the tolerance where the output channels of a layer are of one scale and does not
-    claim it on a layer like DeepSeek-V3's last one (docs/03-the-kernel.md).
+    bits of y differ from the default's, but two equal calls still return equal bits. The variant
+    keeps the tolerance where the output channels of a layer are of one scale and does not claim
+    it on a layer like DeepSeek-V3's last one (docs/03-the-kernel.md).
 
     backend: "auto" runs the kernel where `zmoe.kernel_available()` allows it and the reference
-    elsewhere, with one warning that names the reason; "kernel" raises that reason; "reference"
-    never imports FlyDSL.
+    elsewhere, with one warning that names the reason. "kernel" raises an error with that reason
+    instead, and "reference" never imports FlyDSL.
 
     check: True synchronizes and checks every call. With "next" a call returns after the launch
     and is checked at the next call. False leaves every check to `finish()`.
@@ -71,8 +71,8 @@ class MoEFFN(torch.nn.Module):
     config: fields of the kernel's `ZMoeConfig`, passed on as they are. They select variants and
     debug builds of the kernel and are not a stable interface.
 
-    A module made by this constructor holds zeros; `load_state_dict` fills it. `from_weights` and
-    `from_packed_mxfp4` take tensors that exist.
+    A module made by this constructor holds zeros, and `load_state_dict` fills it. `from_weights`
+    and `from_packed_mxfp4` take tensors that exist.
     """
 
     def __init__(
@@ -124,11 +124,11 @@ class MoEFFN(torch.nn.Module):
 
     @classmethod
     def from_weights(cls, gate: Tensor, up: Tensor, down: Tensor, *, top_k: int, **kwargs) -> "MoEFFN":
-        """Make the layer from gate, up [E, I, H] and down [E, H, I]; the sizes come from the shapes.
+        """Make the layer from gate, up [E, I, H] and down [E, H, I], whose shapes give the sizes.
 
-        bf16 tensors are used as they are, without a copy; another dtype is cast, which copies.
-        With `weight_format="mxfp4"` the weights are quantized by `zmoe.pack_mxfp4` and the layer
-        computes with the quantized values.
+        bf16 tensors are used as they are, without a copy, and a tensor of another dtype is cast,
+        which copies it. With `weight_format="mxfp4"` the weights are quantized by
+        `zmoe.pack_mxfp4` and the layer computes with the quantized values.
         """
         if gate.dim() != 3 or up.shape != gate.shape or down.shape != (gate.shape[0], gate.shape[2], gate.shape[1]):
             raise ValueError(
@@ -158,8 +158,9 @@ class MoEFFN(torch.nn.Module):
         top_k: int,
         **kwargs,
     ) -> "MoEFFN":
-        """Make the layer from packed MXFP4 weights, used in place: the four uint8 tensors that
-        `zmoe.pack_mxfp4` returns and that FlyDSL's `moe_2stage_a16wmix` takes."""
+        """Make the layer from packed MXFP4 weights, which are used in place. They are the
+        four uint8 tensors that `zmoe.pack_mxfp4` returns and that FlyDSL's
+        `moe_2stage_a16wmix` takes."""
         H, I, E = hidden_size, intermediate_size, num_experts  # noqa: E741
         _check_layer(H, I, E, top_k, "mxfp4")
         need = {"w1": E * I * H, "s1": E * 2 * I * _pad(H // 32, 8),
@@ -185,16 +186,17 @@ class MoEFFN(torch.nn.Module):
     ) -> Tensor:
         """Compute y [M, H] in bf16 for M tokens.
 
-        x is [M, H]; a tensor that is not contiguous bf16 is copied into one first. topk_ids and
-        topk_weights are [M, K]: integers below `num_experts` and floats. The ids are not checked,
-        because a check would read them back from the GPU on every call. A token that names one
-        expert twice is handled. The call works under `torch.no_grad()` and under
-        `torch.inference_mode()`; on the kernel the y it returns is then an ordinary tensor.
+        x is [M, H], and a tensor that is not contiguous bf16 is copied into one first. topk_ids
+        and topk_weights are [M, K], the ids as integers below `num_experts` and the weights as
+        floats. The ids are not checked, because a check would read them back from the GPU on
+        every call. A token that names one expert twice is handled. The call works under
+        `torch.no_grad()` and under `torch.inference_mode()`, and on the kernel the y it returns
+        is then an ordinary tensor.
 
-        expert_mask: [E], 0 disables an expert; its routes are dropped (an expert-parallel shard).
+        expert_mask: [E], 0 disables an expert and drops its routes (an expert-parallel shard).
             The kernel reads a mask once per tensor and again after an in-place change. A mask
             made under `torch.inference_mode()` has no version counter to show such a change, so
-            it is copied and read at every call: make a fixed mask outside inference mode.
+            it is copied and read at every call. Make a fixed mask outside inference mode.
         grid: the number of workgroups to launch. None launches one per compute unit and lets the
             kernel pick how many of them work. Another grid sums in another order, so it gives
             other last bits.
@@ -253,7 +255,7 @@ class MoEFFN(torch.nn.Module):
     def finish(self) -> None:
         """Wait for the launches that `check=False` or `check="next"` left unchecked and check them.
 
-        It repairs a call where it can, by launching it again, and raises otherwise; the y of a
+        It repairs a call where it can, by launching it again, and raises otherwise. The y of a
         call that raised must not be used. With `check=True`, and on the reference, there is
         nothing to do.
         """
@@ -277,7 +279,7 @@ class MoEFFN(torch.nn.Module):
 
     @property
     def backend(self) -> str:
-        """"kernel" or "reference": where the calls run, for the device the weights are on now."""
+        """Where the calls run for the device the weights are on now, "kernel" or "reference"."""
         return self._sync()
 
     def extra_repr(self) -> str:
@@ -341,9 +343,9 @@ class MoEFFN(torch.nn.Module):
 
 
 def stamp(t: Tensor) -> tuple[int, int]:
-    """(address, version counter) of a tensor: it changes when the tensor is replaced or written
-    in place by a torch operation. A tensor made in inference mode has no counter, so a write
-    to it is not seen."""
+    """(address, version counter) of a tensor. The pair changes when the tensor is replaced or
+    written in place by a torch operation. A tensor made in inference mode has no counter, so a
+    write to it is not seen."""
     try:
         return t.data_ptr(), t._version
     except RuntimeError:
@@ -355,8 +357,8 @@ def _pad(n: int, multiple: int) -> int:
 
 
 def _packed_shapes(H: int, I: int, E: int) -> tuple[tuple[int, int], ...]:  # noqa: E741
-    """Shapes of (w1, s1, w2, s2) as `pack_mxfp4` returns them: scale blocks padded to a multiple
-    of 8, scale rows to a multiple of 256."""
+    """Shapes of (w1, s1, w2, s2) as `pack_mxfp4` returns them, with scale blocks padded to a
+    multiple of 8 and scale rows to a multiple of 256."""
     return ((E * 2 * I, H // 2), (_pad(E * 2 * I, 256), _pad(H // 32, 8)),
             (E * H, I // 2), (_pad(E * H, 256), _pad(I // 32, 8)))  # fmt: skip
 

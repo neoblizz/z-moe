@@ -1,11 +1,11 @@
 """Regression tests of four early defects.
 
-  1. expert_mask: weights are indexed by global expert id although the sorter emits local indices.
-  2. Two launches of one process on two streams: never a silently unwritten y.  The default op serializes the
-     launches of a process; with ZMoe.serialize = False a flag-wait deadline can occur, and finish() must then
-     relaunch and deliver the bits of the serial run.
+  1. Under an expert_mask the weights are indexed by global expert id although the sorter emits local indices.
+  2. Two launches of one process on two streams never leave y silently unwritten.  The default op serializes
+     the launches of a process.  With ZMoe.serialize = False a flag-wait deadline can occur, and finish() must
+     then relaunch and deliver the bits of the serial run.
   3. finish() relaunches after a deadline status and raises when a relaunch cannot help.
-  4. A rejected configuration names the violated constraint; host and device share the schedule functions.
+  4. A rejected configuration names the violated constraint.  Host and device share the schedule functions.
 
     python -m pytest tests/kernel/test_early_regressions.py
 """

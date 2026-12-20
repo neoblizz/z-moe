@@ -1,8 +1,8 @@
-"""Two barriers that order LDS reads against asynchronous loads into LDS.
+"""Tests of the two barriers that order LDS reads against asynchronous loads into LDS.
 
 An LDS read that is issued but not waited for is not ordered against a younger asynchronous load into the same
 bytes.  ZMoeConfig.sr_sync puts a barrier between the reads of the tile's row table and the first load of the
-sweeps (token plan); ZMoeConfig.ring_sync does the same for the bf16 sweeps.
+sweeps (token plan), and ZMoeConfig.ring_sync does the same for the bf16 sweeps.
   test_skew_every_barrier     the default build with some wavefronts delayed behind every barrier: equal bit for bit
   test_sr_race_skew           control: the build without sr_sync is wrong under the same delay
   test_bit_equal_without_the_barriers   control: on an idle GPU the two barriers change no bit

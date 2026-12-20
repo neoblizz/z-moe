@@ -4,8 +4,8 @@ It needs the LLVM tools only (llc, FileCheck), no FlyDSL and no GPU:
 
     ZMOE_LLVM_BIN=<directory with llc and FileCheck> python -m pytest tests/kernel/test_compiler_patch.py
 
-With an unpatched LLVM the test fails (that is the defect, llvm/llvm-project#225054); with the patch it passes.
-Without ZMOE_LLVM_BIN it is skipped.
+With an unpatched LLVM the test fails, which is the defect (llvm/llvm-project#225054), and with the patch it
+passes.  Without ZMOE_LLVM_BIN it is skipped.
 """
 
 import os

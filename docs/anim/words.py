@@ -1,8 +1,9 @@
-"""words.png: tile, unit, piece, slab and reducer, each pointed at once on the plan of one token on six workgroups.
+"""This script draws words.png, which shows tile, unit, piece, slab and reducer, each pointed out once on the plan
+of one token on six workgroups.
 
     PYTHONPATH=. python3 docs/anim/words.py [--review DIR]
 
-Every number in the figure comes from data(), which asks the planner; check() recomputes them from the
+Every number in the figure comes from data(), which asks the planner.  check() recomputes them from the
 planner's own functions in zmoe.kernel.cut and stops the script on a difference.
 """
 
@@ -68,7 +69,7 @@ def same(what, got, want):
 
 
 def check(d):
-    """Every number the figure shows, recomputed without zmoe.plan; then every string drawn is compared."""
+    """Recompute every number the figure shows, without zmoe.plan, and then compare every string drawn."""
     U, tiles, H = 32, len(IDS[0]), 7168  # one token: every expert of it is one tile of one row block
     T = tiles * U
     ge, cut, tw = zc.cut_table([1] * tiles, U, G, zc.model(H, 0, 1))

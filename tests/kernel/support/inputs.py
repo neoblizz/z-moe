@@ -1,8 +1,8 @@
 """The workloads of zmoe.workloads under the names of the kernel's arguments.
 
 The kernel calls its arguments Wg, Wu, W2, topk_w and w_dtype, and its tests were written with those names.  This
-module keeps them: it returns the objects of zmoe.workloads with the old attribute names added, and maps the old
-function names onto the public functions.  The values are those of the public functions, bit for bit.
+module keeps them by returning the objects of zmoe.workloads with the old attribute names added and by mapping
+the old function names onto the public functions.  The values are those of the public functions, bit for bit.
 
     old name                       public name
     W.W1, W.W2                     W.gate_up, W.down

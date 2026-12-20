@@ -1,4 +1,5 @@
-"""Routing tensors that are not contiguous int32 / float32, the plan stamp at 2^31, the directory of the sorter copy.
+"""Tests of routing tensors that are not contiguous int32 / float32, of the plan stamp at 2^31, and of the directory
+of the sorter copy.
 
 The op converts int64 and strided ids and weights.  The plan stamp wraps without losing a duplicate that was not
 read yet.  zmoe/kernel/sorter.py imports generated source only from a directory that nobody else can write.

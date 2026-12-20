@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""Compile the kernels of every default build without launching one and run the two static checks on each listing.
+"""This script compiles the kernels of every default build without launching one and runs the two static checks on
+each listing.
 
-What it shows. One line per build: the verdict (clean or FLAGGED), what the miscompile detector and the static LDS
-check found in the compute kernel, in the plan kernels and in the sorter's kernels, the register spills, the scratch
-size, and the md5 of the final ISA listing of each kernel. The md5 names the instructions: two trees that print the
-same md5 for a build run the same machine code. A FLAGGED build must not be launched; zmoe/kernel/checks/__init__.py
-says what the two checks look for.
+The script prints one line per build. The line gives the verdict (clean or FLAGGED), what the miscompile detector
+and the static LDS check found in the compute kernel, in the plan kernels and in the sorter's kernels, the register
+spills, the scratch size, and the md5 of the final ISA listing of each kernel. The md5 names the instructions, so
+two trees that print the same md5 for a build run the same machine code. A FLAGGED build must not be launched. The
+file zmoe/kernel/checks/__init__.py says what the two checks look for.
 
 The seven default builds are the DeepSeek-V3 layer (E 256, K 8, H 7168, I 2048) with MXFP4 weights at tile heights
-of 16, 32, 64 and 128 rows and with bf16 weights at 16, 32 and 64 rows. --fast checks the same seven with fast=True,
-which changes the four MXFP4 builds and leaves the three bf16 builds as they are.
+of 16, 32, 64 and 128 rows and with bf16 weights at 16, 32 and 64 rows. With --fast the script checks the same seven
+with fast=True, which changes the four MXFP4 builds and leaves the three bf16 builds as they are.
 
-Needs: torch and FlyDSL (a source checkout on PYTHONPATH). No GPU is used: nothing is launched.
-Time: 1 to 2 minutes for seven builds on 16 cores; every build compiles in a process of its own.
+The script needs torch and FlyDSL (a source checkout on PYTHONPATH). It uses no GPU, because nothing is launched.
+A run takes 1 to 2 minutes for seven builds on 16 cores, with every build compiling in a process of its own.
 
     python benchmarks/check_build.py
     python benchmarks/check_build.py --fast --builds fp4:16,fp4:64
 
-The md5 values depend on the compiler: README.md in this directory lists the ones we got with the pinned FlyDSL and
-LLVM. Exit status: 0 all clean, 1 a build is flagged, 2 a build did not compile.
+The md5 values depend on the compiler. README.md in this directory lists the ones we got with the pinned FlyDSL
+and LLVM. The exit status is 0 when all builds are clean, 1 when a build is flagged and 2 when one did not compile.
 """
 
 from __future__ import annotations
@@ -51,10 +52,11 @@ class _Stream:
 
 
 def compile_sorter(kernel, kw):
-    """Compile, without a launch, the sorter kernels a call can launch: two for up to 2,048 tokens, four above.
+    """Compile, without a launch, the sorter kernels that a call can launch. There are two of them for up to 2,048
+    tokens and four above that.
 
     The sorter is FlyDSL's (zmoe/kernel/sorter.py adds one barrier to it) and `compile_only` does not build it. The
-    arguments have the types and sizes of a call of 1,024 and of 4,096 tokens; the kernels do not depend on M.
+    arguments have the types and sizes of a call of 1,024 and of 4,096 tokens. The kernels do not depend on M.
     """
     import torch
 

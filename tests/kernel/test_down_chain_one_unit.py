@@ -1,7 +1,8 @@
-"""ZMoeConfig.dp1: the down phase of a one-unit piece of a one-row tile as one chain of its column passes.
+"""Tests of ZMoeConfig.dp1, which runs the down phase of a one-unit piece of a one-row tile as one chain of its
+column passes.
 
-Weights, scales and h are loaded into registers; there is no ring, no barrier and no progress store between the
-column groups.  The reference build of the bit tests is g1x=False, dp1=False.
+Weights, scales and h are loaded into registers, and there is no ring, no barrier and no progress store between
+the column groups.  The reference build of the bit tests is g1x=False, dp1=False.
 
     python -m pytest tests/kernel/test_down_chain_one_unit.py
 """

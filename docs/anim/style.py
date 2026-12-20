@@ -1,7 +1,8 @@
-"""The look of every drawing in this repository: one dictionary of roles, the type, the sizes, the timing.
+"""This module defines the look of every drawing in this repository, that is, one dictionary of roles, the
+type, the sizes and the timing.
 
-A drawing script names a role ("work", "ink 2"), never a hex value.  Sizes are in px at the shown width
-(720): the canvas is drawn at twice that, so one shown px is two canvas px.
+A drawing script names a role ("work", "ink 2") and never a hex value.  Sizes are in px at the shown width
+(720).  The canvas is drawn at twice that width, so one shown px is two canvas px.
 """
 
 import os

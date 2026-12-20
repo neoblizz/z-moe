@@ -1,8 +1,8 @@
-"""Schedule completion in the MXFP4 sweeps (ZMoeConfig.shadow features u2, lw, bw, fl, sp).
+"""Tests of schedule completion in the MXFP4 sweeps (the ZMoeConfig.shadow features u2, lw, bw, fl and sp).
 
-"u2" runs the interior K steps of a pass in their own loop over pairs of steps; the other four move two waits and
-the stage loads inside that loop.  Only the placement of instructions changes: y equals the build without them
-bit for bit.
+"u2" runs the interior K steps of a pass in their own loop over pairs of steps, and the other four move two waits
+and the stage loads inside that loop.  Only the placement of instructions changes, so y equals the build without
+them bit for bit.
 
     python -m pytest tests/kernel/test_sweep_schedule.py
 """

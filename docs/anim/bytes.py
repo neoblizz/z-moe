@@ -1,8 +1,9 @@
-"""bytes.png: the bytes a call moves between the L2 caches and memory, counted, for two builds and the baseline.
+"""This script draws bytes.png, which shows the counted bytes that a call moves between the L2 caches and
+memory, for two builds and the baseline.
 
     PYTHONPATH=. python3 docs/anim/bytes.py [--review DIR]
 
-Every number in the frame comes from results/bytes.csv; check() recomputes them and stops on a difference.
+Every number in the frame comes from results/bytes.csv, and check() recomputes them and stops on a difference.
 """
 
 import csv
@@ -39,7 +40,7 @@ NOT_COUNTED = ["m1024bal"]  # the points without a time ratio
 
 
 def point_name(p):
-    """m576real -> 576 real tokens; the point's id is the source of its name."""
+    """Name a point from its id, for example m576real -> 576 real tokens."""
     if p == "showcase":
         return "4,096 balanced"  # the key showcase: 4,096 tokens with balanced routing
     n, kind = re.fullmatch(r"m(\d+)(dec|real|bal)", p).groups()
@@ -48,7 +49,7 @@ def point_name(p):
 
 
 def data():
-    """Per point and series: counted MB and, for Z-MoE, the parts of it that the baseline does not move."""
+    """Counted MB per point and series and, for Z-MoE, the parts of it that the baseline does not move."""
     points, d = [], {}
     for r in csv.DictReader(open(CSV)):
         p, v = r["point"], r["variant"]
@@ -77,7 +78,7 @@ def data():
 
 
 def numbers(s):
-    """The numbers a string shows; names that hold a digit are taken out first."""
+    """The numbers a string shows after names that hold a digit are taken out."""
     s = s.replace("DeepSeek-V3", "").replace("L2", "")
     return [float(v.replace(",", "")) for v in re.findall(r"\d[\d,]*(?:\.\d+)?", s)]
 
@@ -202,8 +203,8 @@ def draw(d):
 
 
 def publish(c, name, review=None, level=9):
-    """Write ../fig/<name>.png in the palette of style.py, deflated at the given level; with a review
-    directory, a copy there."""
+    """Write ../fig/<name>.png in the palette of style.py, deflated at the given level.  With a
+    review directory, also write a copy there."""
     path = os.path.normpath(os.path.join(style.HERE, "..", "fig", name + ".png"))
     im = quantize(c.im).convert("RGB")
     im.save(path, compress_level=level)

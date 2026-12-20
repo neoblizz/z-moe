@@ -1,33 +1,35 @@
 #!/usr/bin/env python3
-"""Held timing: every arm of a point alone, back to back, in one shared arena, with A/A and the baseline.
+"""This script measures the time of a call by held timing, in which every arm of a point runs alone and makes full
+calls back to back in one shared arena, with A/A and the baseline.
 
-What it shows. The time of a call and the ratios between arms. An arm is one configuration of the kernel: by
-default the default build and the fast variant. --aa adds a second copy of the first arm, --baseline adds FlyDSL's
-`moe_2stage_a16wmix` at its best configuration for the point (baseline.py). Every speed number of this repository
-is a held timing. The table of record leaves five holds out (docs/06-experiments.md); this script reports every
-hold it times.
+The script reports the time of a call and the ratios between arms. An arm is one configuration of the kernel. By
+default the arms are the default build and the fast variant. The option --aa adds a second copy of the first arm,
+and --baseline adds FlyDSL's `moe_2stage_a16wmix` at its best configuration for the point (see baseline.py). Every
+speed number of this repository is a held timing. The table of record leaves five holds out, as
+docs/06-experiments.md describes, whereas this script reports every hold it times.
 
-A hold. Each arm runs alone: full calls back to back for --secs seconds on rotated draws (8 draws on two weight
-sets), statistics over the last 60 % of the hold. The arms follow each other, --rounds times, in rotated order.
-Each point starts with one hold whose times are not used.
+During a hold an arm runs alone. It makes full calls back to back for --secs seconds on rotated draws (8 draws on
+two weight sets), and the statistics are taken over the last 60 % of the hold. The arms follow each other, --rounds
+times, in rotated order. Each point starts with one hold whose times are not used.
 
-One arena. The first allocation of the run is one block of --arena-gib GiB, and the weights, x, y and the work
-buffers of every kernel are views of it. All arms work in the same bytes: one region for the work buffers, one y,
+The arena is the first allocation of the run, one block of --arena-gib GiB. The weights, x, y and the work buffers
+of every kernel are views of it. All arms work in the same bytes, with one region for the work buffers, one y, and
 the same weights and inputs. An arm that takes the region over makes its buffers again and runs one call outside
 the hold. The baseline keeps buffers of its own in the arena.
 
-Reading a line: us per call (mean over the rounds of the median of a hold, with p10 and p90), the mean per call,
-then the ratios to the first arm, with --pairs to the arm before, and to the baseline. Every ratio is given by
-median and by mean. The draws of a point differ in work, so the mean decides; a line whose p90 is more than 1.05
-times its median says so. The A/A ratio is the resolution of the run: a ratio nearer to 1 than that is not an
-effect.
+A line of the output gives the time per call in us (mean over the rounds of the median of a hold, with p10 and
+p90) and the mean per call. It then gives the ratios to the first arm, to the preceding arm when --pairs is given,
+and to the baseline. Every ratio is given by median and by mean. The draws of a point differ in work, so the mean
+decides. A line whose p90 is more than 1.05 times its median says so. The A/A ratio is the resolution of the run,
+so a ratio nearer to 1 than that is not an effect.
 
-Modes: sync waits for the device after every call; queued issues bursts of 58 unchecked calls and one finish(),
-and reports the time per call.
+In sync mode the script waits for the device after every call. In queued mode it issues bursts of 58 unchecked
+calls and one finish(), and reports the time per call.
 
-Needs: one MI355X with nothing else on it (the arena takes 64 GiB of its memory unless --arena-gib says otherwise),
-FlyDSL, the routing trace for points with replayed routing (--trace FILE or ZMOE_ROUTING_TRACE).
-Time: 9 minutes for three points with three arms and the baseline; a point takes 2 to 3 minutes, half of it holds.
+The script needs one MI355X with nothing else on it (the arena takes 64 GiB of its memory unless --arena-gib says
+otherwise), FlyDSL, and the routing trace for points with replayed routing (--trace FILE or ZMOE_ROUTING_TRACE).
+A run takes 9 minutes for three points with three arms and the baseline. A point takes 2 to 3 minutes, and half of
+that time is spent in holds.
 
     python benchmarks/held.py --points showcase,m64dec,m1024real --baseline --aa --trace routing_trace.npz
 """
@@ -58,9 +60,9 @@ def log(*a):
 
 # --------------------------------------------------------------------------------------------------------- a hold
 def held(fn, secs, per=1, settle=0.4, pos=None, draws=0):
-    """fn back to back, waiting for the device after each, for `secs` seconds; statistics over the part after
-    `settle` of the hold. per: calls per fn (a burst). pos(): calls made so far, for the mean per draw.
-    Returns us per call (med, p10, p90, mean)."""
+    """Run fn back to back for `secs` seconds, waiting for the device after each one, and take the statistics
+    over the part after `settle` of the hold. per: calls per fn (a burst). pos(): calls made so far, for the
+    mean per draw. Returns us per call (med, p10, p90, mean)."""
     import numpy as np
     import torch
 
@@ -95,10 +97,11 @@ def fmt_hold(h):
 
 # ----------------------------------------------------------------------------------------------------------- arms
 class Arena:
-    """One block of device memory, the first allocation of the run. The weights, x, y and the work buffers of every
-    kernel are views of it, handed out in the order they are asked for and aligned to 2 MiB; nothing is given back
-    during a run. One region of it holds the work buffers of every arm: each build's buffers are a prefix of the
-    region, so all start at the same address. The region grows while the arms make their first call of a point."""
+    """One block of device memory that is the first allocation of the run. The weights, x, y and the work buffers
+    of every kernel are views of it, handed out in the order they are asked for and aligned to 2 MiB, and nothing
+    is given back during a run. One region of it holds the work buffers of every arm. Each build's buffers are a
+    prefix of the region, so all start at the same address. The region grows while the arms make their first call
+    of a point."""
 
     def __init__(self, gib):
         import torch
@@ -116,7 +119,7 @@ class Arena:
         return v if dtype is None else v.view(dtype)
 
     def like(self, t, copy=True):
-        """A tensor of t's shape and dtype in the block; a copy of t unless copy=False."""
+        """A tensor of t's shape and dtype in the block. It is a copy of t unless copy=False."""
         v = self.take(t.numel() * t.element_size(), t.dtype).view(t.shape)
         if copy:
             v.copy_(t)
@@ -129,8 +132,8 @@ class Arena:
 
 
 class Slot:
-    """The alloc= of one arm's op. The build of the point gets the shared region; any other build of this op (the
-    fp32 twin of a half-size slab, a build of another height) gets buffers of its own in the arena."""
+    """The alloc= of one arm's op. The build of the point gets the shared region, and any other build of this op
+    (the fp32 twin of a half-size slab, a build of another height) gets buffers of its own in the arena."""
 
     def __init__(self, A, name):
         self.A, self.name, self.zb, self.expect, self.own = A, name, None, False, 0
@@ -148,8 +151,8 @@ class Slot:
 
 class Arm:
     """The kernel's op with one configuration. The weight set is rotated on the build the op chose for the point.
-    All arms work in one Arena and write one y; take() makes this one the holder of the region. The class reads and
-    sets attributes of the op's builds that are not part of the op's interface (_cap, _wptr, _bptr)."""
+    All arms work in one Arena and write one y, and take() makes this one the holder of the region. The class reads
+    and sets attributes of the op's builds that are not part of the op's interface (_cap, _wptr, _bptr)."""
 
     side = "z"
     holder = None  # the arm whose state is in the region
@@ -178,7 +181,7 @@ class Arm:
         self.slot.zb = self.zb
 
     def take(self, draw):
-        """This arm becomes the holder of the region: its build makes its buffers again there, as in a new op, and
+        """This arm becomes the holder of the region. Its build makes its buffers again there, as in a new op, and
         runs one call outside any hold. An arm is never launched on tables another one wrote."""
         import torch
 

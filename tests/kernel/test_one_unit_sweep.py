@@ -1,7 +1,8 @@
-"""ZMoeConfig.g1x: the one-unit sweep of the gated chain with a ring of 4 K steps, four interior steps per iteration.
+"""Tests of ZMoeConfig.g1x, which gives the one-unit sweep of the gated chain a ring of 4 K steps and a loop of four
+interior steps per iteration.
 
-It runs in the gate / up pass of a call whose ranks hold at most one unit (one-token decode).  The same loads,
-reads and MFMAs in the same K order: the output has the bits of the build without it.
+The sweep runs in the gate / up pass of a call whose ranks hold at most one unit (one-token decode).  The loads,
+reads and MFMAs are the same and come in the same K order, so the output has the bits of the build without it.
 
     python -m pytest tests/kernel/test_one_unit_sweep.py
 """

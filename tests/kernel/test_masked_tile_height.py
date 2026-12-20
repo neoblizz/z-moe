@@ -1,10 +1,11 @@
-"""Tile height of masked calls (zmoe/kernel/op.py).
+"""Tests of the tile height of masked calls (zmoe/kernel/op.py).
 
 Under a mask the op takes the tile height from the expected rows of the shard, in closed form from (M, K, E, nl)
-with no routing read; unmasked calls keep their rule.  Covered: the closed forms on the host; the op under masks
-of 1/8, 1/4 and 1/2 of the experts, an empty mask and a full mask (the height it runs is the rule's, the result
-matches the masked fp64 reference and equals the build of that height called directly, for every g of the suite);
-the enabled count follows the mask tensor; DeepSeek-V3 shards on replayed prefill routing.
+with no routing read.  Unmasked calls keep their rule.  The tests cover the closed forms on the host and run the
+op under masks of 1/8, 1/4 and 1/2 of the experts, an empty mask and a full mask.  In these calls the height that
+the op runs is the rule's, and the result matches the masked fp64 reference and equals the build of that height
+called directly, for every g of the suite.  The tests also check that the enabled count follows the mask tensor,
+and they run DeepSeek-V3 shards on replayed prefill routing.
 
     python -m pytest tests/kernel/test_masked_tile_height.py
 """

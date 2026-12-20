@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Where does the time of a traced launch go? Account for every tick of every wavefront.
+"""This script accounts for every clock tick of every wavefront of a traced launch.
 
-What it shows. For the wavefronts of one traced launch: the share of their lifetime spent issuing instructions,
-stalled in a pipe, waiting for memory, for LDS or at a barrier, polling, and idle between instructions, with the
-sites that cost most. Read it next to matrix_units.py: a stall behind another wavefront's matrix instruction is
-time in which the matrix unit works, so this report alone overstates lost time.
+For the wavefronts of one traced launch, the script reports the share of their lifetime spent issuing
+instructions, stalled in a pipe, waiting for memory, for LDS or at a barrier, polling, and idle between
+instructions, with the sites that cost most. Read the report next to that of matrix_units.py. A stall behind
+another wavefront's matrix instruction is time in which the matrix unit works, so this report alone overstates
+lost time.
 
-Input: directories `ui_output_agent_*_dispatch_*` that trace/capture.sh wrote. Checked on exports of MI355X
-(gfx950) made with rocprofv3 1.1.0 of ROCm 7.2.0 and the trace decoder 0.1.6. Needs Python only; no GPU.
-Time: a few minutes per GB of export. `--selftest` runs the accounting on a made-up export in a second.
+The inputs are directories `ui_output_agent_*_dispatch_*` that trace/capture.sh wrote. The script was checked on
+exports of MI355X (gfx950) made with rocprofv3 1.1.0 of ROCm 7.2.0 and the trace decoder 0.1.6. It needs Python
+only and no GPU, and a run takes a few minutes per GB of export. `--selftest` runs the accounting on a made-up
+export in a second.
 
-Input schema (as observed on the machine):
+The input has the following schema, as observed on the machine:
   se<SE>_sm<SIMD>_sl<SLOT>_wv<ID>.json : {"name","duration","num_insts","num_stitched",
         "wave": {"cu","id","simd","slot","begin","end",
                  "instructions": [[time, category, stall, duration, line], ...],   line -> code.json LineNumber
@@ -19,11 +21,11 @@ Input schema (as observed on the machine):
   occupancy.json : {"<se>": [[time, cu, simd, slot, start(1)/end(0), kernel_id], ...], "dispatches": {id: name}}
   code.json      : {"code": [[ISA, _, LineNumber, Source, Codeobj, Vaddr, Hit, Latency, Stall, Idle], ...]}
   realtime.json  : {"SE<k>": [[gfx_clock, realtime_clock], [..]], "metadata": {"frequency": 100000000}}
-Times are trace ticks (multiples of 4 on gfx950). Each SE has its own tick origin; realtime.json of the export maps
-the ticks of every SE to time on one axis (10 ns resolution). Without that file the script stops: it has no tick
-scale of its own.
+Times are trace ticks (multiples of 4 on gfx950). Each SE has its own tick origin, and realtime.json of the export
+maps the ticks of every SE to time on one axis (10 ns resolution). Without that file the script stops, because it
+has no tick scale of its own.
 
-Time classes per instruction record (they tile the wavefront lifetime exactly):
+Time is counted per instruction record in the following classes, which tile the wavefront lifetime exactly:
   exec        issue time of a normal instruction (duration - stall)
   stall_<cat> stall of a normal instruction (pipe could not accept it: VMEM = TCP back-pressure, VALU = shared
               SIMD pipe busy with another wavefront, LDS, ...). Reported, but not counted as a bubble by default.
@@ -35,17 +37,18 @@ Time classes per instruction record (they tile the wavefront lifetime exactly):
   idle_gap    time between the end of one instruction record and the start of the next
   launch      wave begin -> first instruction (launch latency; cannot be removed by scheduling)
   drain       s_endpgm duration + last instruction -> wave end (store drain)
-BUBBLE = wait_mem + wait_lds + wait_smem + barrier + sleep_poll + idle_gap   (add --stall-is-bubble to include
-stall_VMEM/stall_LDS/stall_SMEM; stall_VALU never counts: the unit is busy, the opposite of a bubble).
+BUBBLE = wait_mem + wait_lds + wait_smem + barrier + sleep_poll + idle_gap
+To include stall_VMEM/stall_LDS/stall_SMEM, add --stall-is-bubble. stall_VALU never counts, because the unit is
+busy, which is the opposite of a bubble.
 
-Phases: every wavefront is split into "body" and "tail" (end-of-workgroup reduction) at the first instruction
-matching --tail-regex (regex on "ISA | source file:line"), or with --tail-at-first-poll at the first
-instruction matching --poll-regex. No marker => everything is body.
+Every wavefront is split into two phases, "body" and "tail" (end-of-workgroup reduction), at the first
+instruction matching --tail-regex (regex on "ISA | source file:line"), or with --tail-at-first-poll at the first
+instruction matching --poll-regex. Without a marker everything is body.
 
-Workgroups: gfx9 traces carry no reliable workgroup id. Wavefronts on the same (SE, CU) whose begin times are
-within --wg-window ticks are taken as one workgroup.
+A gfx9 trace carries no reliable workgroup id. Wavefronts on the same (SE, CU) whose begin times are within
+--wg-window ticks are taken as one workgroup.
 
-Usage:
+Run the script as follows:
   python3 benchmarks/trace/bubble_report.py <ui_dir> [<ui_dir> ...] [--tail-regex RE | --tail-at-first-poll]
         [--poll-regex RE] [--kernel RE] [--waves N] [--workgroups N] [--top N] [--per-cu]
         [--stall-is-bubble] [--sites N] [--wg-window TICKS] [--json out.json] [--csv workgroups.csv]
@@ -84,8 +87,8 @@ def load_code(d):
 
 class Clock:
     """Per-SE tick -> ns on a common (realtime) axis, from the two anchors that realtime.json of the export holds
-    for every SE. There is no other source of the scale: an export without the file, or an SE without anchors in
-    it, ends the run."""
+    for every SE. There is no other source of the scale, so an export without the file, or an SE without anchors
+    in it, ends the run."""
 
     def __init__(self, d):
         self.d, self.se = d, {}

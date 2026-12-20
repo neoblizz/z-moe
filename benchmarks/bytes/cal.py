@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Kernels of known byte volume, to calibrate the request counters of the L2.
+"""This script launches kernels of known byte volume to calibrate the request counters of the L2.
 
-What it shows. How many bytes one counted request is worth, and whether the counters see every byte that passes
+The script shows how many bytes one counted request is worth and whether the counters see every byte that passes
 between the L2 and memory. Three torch kernels move a known volume, far above the capacity of the L2 caches:
 
     fill_             stores N GiB, reads nothing
@@ -10,17 +10,17 @@ between the L2 and memory. Three torch kernels move a known volume, far above th
 
 Every kind is launched --reps times. A `CAL {json}` line per kind gives the bytes of one launch and the clock
 readings (CLOCK_BOOTTIME, in ns) around each launch, by which parse.py finds its dispatches in the counter file.
-On our runs a read request of these kernels was worth 128 B and a write request 64 B, and the counted bytes over
-the true bytes were 1.00001 for reads and 1.00000 for writes. torch's `sum` is left out: on an int32 tensor it
-casts to int64 first, and one call then reads 3 N GiB and stores 2 N.
+On our runs a read request of these kernels was worth 128 B and a write request 64 B. In those runs the counted
+bytes over the true bytes were 1.00001 for reads and 1.00000 for writes. torch's `sum` is left out because on an
+int32 tensor it casts to int64 first, and one call then reads 3 N GiB and stores 2 N.
 
-Run it under pmc.sh, once per counter set, then parse.py on each output directory:
+Run it under pmc.sh, once per counter set, and then run parse.py on each output directory:
 
     benchmarks/bytes/pmc.sh out/cal_r TCC_EA0_RDREQ_sum,TCC_EA0_RDREQ_32B_sum,TCC_EA0_RDREQ_64B_sum,TCC_EA0_RDREQ_128B_sum -- python benchmarks/bytes/cal.py
     benchmarks/bytes/pmc.sh out/cal_w TCC_EA0_WRREQ_sum,TCC_EA0_WRREQ_64B_sum,TCC_HIT_sum,TCC_MISS_sum -- python benchmarks/bytes/cal.py
     python benchmarks/bytes/parse.py out/cal_r
 
-Needs one MI355X with 2 N GiB free and torch; no FlyDSL. Time: 2 s per counter set.
+The script needs torch and one MI355X with 2 N GiB free, but no FlyDSL. A run takes 2 s per counter set.
 """
 
 import argparse

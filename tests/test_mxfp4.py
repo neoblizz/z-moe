@@ -1,4 +1,4 @@
-"""The MXFP4 codec and the two byte orders, checked against the format's definition."""
+"""Tests of the MXFP4 codec and the two byte orders against the format's definition."""
 
 import pytest
 import torch

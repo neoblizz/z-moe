@@ -1,10 +1,10 @@
-"""Kernel-argument gaps, duplicate expert ids, and the rounding-tie check.
+"""Tests of the kernel-argument gaps (ZMoeConfig.arg_gap), of duplicate expert ids and of the rounding-tie check.
 
-  1. ZMoeConfig.arg_gap.  The register allocator can spill a merged kernel-argument register that is only partly
-     defined (llvm/llvm-project#225054).  With the gaps no argument loads are merged.  The test checks which
+  1. The register allocator can spill a merged kernel-argument register that is only partly defined
+     (llvm/llvm-project#225054).  With the gaps no argument loads are merged.  The test checks which
      builds take them.
-  2. Duplicate expert ids in a token (ZMoeConfig.dup_check): every plan gives the y of the fp64 reference;
-     unchecked launches raise; distinct ids give the bits of the build without the check.
+  2. With duplicate expert ids in a token (ZMoeConfig.dup_check) every plan gives the y of the fp64 reference and
+     unchecked launches raise.  Distinct ids give the bits of the build without the check.
   3. tie_check (test_bf16_basics.py) rejects an element moved 2 ulp beyond the tolerance, a row moved by the flip
      of a neuron that is not at a tie, and a flip further than 1e-3 ulp from its tie.
 

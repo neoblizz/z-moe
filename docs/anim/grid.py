@@ -1,8 +1,9 @@
-"""grid.gif: the line of 256 units of cut.gif, cut for 6, 8, 12 and 256 workgroups by the same division.
+"""This script draws grid.gif, in which the line of 256 units of cut.gif is cut for 6, 8, 12 and 256
+workgroups by the same division.
 
     PYTHONPATH=. python3 docs/anim/grid.py [--review DIR]
 
-Every number in a frame comes from data(), which asks the planner; check() recomputes them from the
+Every number in a frame comes from data(), which asks the planner.  check() recomputes them from the
 planner's own functions in zmoe.kernel.cut and stops the script on a difference.
 """
 
@@ -65,7 +66,7 @@ def same(what, got, want):
 
 
 def check(d):
-    """Every number a frame can show, recomputed without zmoe.plan; then every string drawn is compared."""
+    """Recompute every number a frame can show, without zmoe.plan, and then compare every string drawn."""
     U, tiles = 32, len(IDS[0])  # one token: every expert of it is one tile of one row block
     T = tiles * U
     allowed = set(range(tiles + 1)) | {T}
@@ -118,8 +119,11 @@ SLIDE = 8  # frames of a move from one grid to the next
 
 
 def frame(d, caption, g, marks=None):
-    """One frame.  g: the grid at rest, with its formula, numbers, shares and seams; marks: cut marks on their
-    way, in units (the cells are then one blue and the formula has no number for g)."""
+    """Draw one frame.
+
+    g: the grid at rest, with its formula, numbers, shares and seams.
+    marks: the cut marks on their way, in units.  The cells are then one blue, and the formula has
+    no number for g."""
     c = Canvas(H)
     U, T, e = d["U"], d["T"], d[g]
     rest = marks is None

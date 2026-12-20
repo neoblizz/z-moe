@@ -1,10 +1,11 @@
-"""matrix-slots.png: one traced wavefront's passes to scale, and one matrix unit of each kernel over the same
-window of 16-tick slots.
+"""This script draws matrix-slots.png, which shows the passes of one traced wavefront to scale, and one matrix
+unit of each kernel over the same window of 16-tick slots.
 
     PYTHONPATH=. python3 docs/anim/matrix_slots.py [--review DIR]
 
-Every number in the figure comes from data(), which reads results/; check() recomputes them and stops on a difference.
-Both files count ticks, and so does the figure: the strip is as long as its ticks, the window is 216 slots.
+Every number in the figure comes from data(), which reads the results/ directory.  check() recomputes the numbers
+and stops on a difference.  Both files count ticks, and so does the figure, in which the strip is as long as its
+ticks and the window is 216 slots.
 """
 
 import csv
@@ -80,7 +81,7 @@ def data():
 
 
 def check(d):
-    """Every number of the figure against the files it comes from."""
+    """Check every number of the figure against the files it comes from."""
     seg, by, ticks, t = d["seg"], d["by"], d["ticks"], d["text"]
     assert len(seg) == 46 and all(x["b"] == y["a"] for x, y in zip(seg, seg[1:])) and seg[0]["a"] == 0
     assert all(s["ticks"] == s["b"] - s["a"] for s in seg)  # the columns of a segment agree

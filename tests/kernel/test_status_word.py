@@ -1,4 +1,4 @@
-"""ZMoe.status(): the status word and the duplicate-id stamp behind it are read as one int64 scalar.
+"""Tests of ZMoe.status(), one int64 read of the status word and the duplicate-id stamp behind it.
 
     python -m pytest tests/kernel/test_status_word.py
 """

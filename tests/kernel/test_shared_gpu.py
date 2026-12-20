@@ -1,12 +1,12 @@
-"""The build for a shared GPU (ZMoeConfig.share_n) and the sorter with its added barrier, in one process.
+"""Tests of the build for a shared GPU (ZMoeConfig.share_n) and the sorter with its added barrier, in one process.
 
 share_n = N is the build for N Z-MoE launches on the device at the same time.  The tests check the configuration,
 the results of the share_n builds on a small shape and on DeepSeek-V3, that the sorter with the barrier gives the
 bits of FlyDSL's own sorter on an idle GPU, and that an expert id outside the range is never used as an address.
 
-Two tests carry the marker two_process: they start a second Z-MoE process on the same GPU (support/pair.sh,
+Two tests carry the marker two_process and start a second Z-MoE process on the same GPU (support/pair.sh,
 support/share.py).  With share_n = 2 in both processes no call may meet a deadline and every y must be right.  With
-the default build no y may be wrong; a call may be relaunched, and it may raise after three attempts.
+the default build no y may be wrong, but a call may be relaunched, and it may raise after three attempts.
 
     python -m pytest tests/kernel/test_shared_gpu.py
 """

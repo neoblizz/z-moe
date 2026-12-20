@@ -1,12 +1,13 @@
-"""Expert masks at decode sizes, and the grid rule's seam constant.
+"""Tests of expert masks at decode sizes and of the seam constant of the grid rule.
 
-(1) Direct plans under an expert mask.  A shard of an expert-parallel layer holds a subset of the experts and gets
-an expert mask; the compute kernel plans by itself and drops the routes to disabled experts.  Every case runs
-the masked direct launch against the fp64 formula with the weights of the masked routes set to 0, and compares it
-bit for bit with the sorter path under the same mask, for every g of the suite.  Also covered: an unmasked call
-after a masked one, mask updates in place, a token whose routes are all disabled (y = 0).
-(2) The seam constant of the grid rule follows the tile's stream time (24 x 2048 / I for I < 2048): the device
-rule against its host mirror on shapes with small I.
+(1) Direct plans are tested under an expert mask.  A shard of an expert-parallel layer holds a subset of the
+experts and gets an expert mask.  The compute kernel plans by itself and drops the routes to disabled experts.
+Every case runs the masked direct launch against the fp64 formula with the weights of the masked routes set to 0,
+and compares it bit for bit with the sorter path under the same mask, for every g of the suite.  The tests also
+cover an unmasked call after a masked one, mask updates in place, and a token whose routes are all disabled
+(y = 0).
+(2) The seam constant of the grid rule follows the tile's stream time (24 x 2048 / I for I < 2048).  The tests
+check the device rule against its host mirror on shapes with small I.
 
     python -m pytest tests/kernel/test_expert_mask.py
 """

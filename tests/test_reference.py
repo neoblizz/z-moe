@@ -1,4 +1,5 @@
-"""The reference computes the formula, and the tolerance counts what the rule says."""
+"""These tests check that the reference computes the formula and that the tolerance
+counts what the rule says."""
 
 import torch
 import torch.nn.functional as F

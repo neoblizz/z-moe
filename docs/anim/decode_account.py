@@ -1,8 +1,10 @@
-"""decode-account.png: the gap to the baseline at decode, split into the seven terms that add up to it.
+"""This script draws decode-account.png, which shows the gap to the baseline at decode, split into the seven
+terms that add up to it.
 
     PYTHONPATH=. python3 docs/anim/decode_account.py [--review DIR]
 
-Every number in the frame comes from results/decode_account.csv; check() recomputes them and stops on a difference.
+Every number in the frame comes from results/decode_account.csv, and check() recomputes them and stops on a
+difference.
 """
 
 import csv
@@ -36,7 +38,7 @@ def tokens(p):
 
 
 def data():
-    """Per point: the terms in order, the bars of the waterfall as (from, to), and the measured gap."""
+    """Per point, the terms in order, the bars of the waterfall as (from, to) and the measured gap."""
     points, at = [], {}
     for r in csv.DictReader(open(CSV)):
         if r["point"] not in at:
@@ -156,8 +158,8 @@ def draw(d):
 
 
 def publish(c, name, review=None, level=9):
-    """Write ../fig/<name>.png in the palette of style.py, deflated at the given level; with a review
-    directory, a copy there."""
+    """Write ../fig/<name>.png in the palette of style.py, deflated at the given level.  With a
+    review directory, also write a copy there."""
     path = os.path.normpath(os.path.join(style.HERE, "..", "fig", name + ".png"))
     im = quantize(c.im).convert("RGB")
     im.save(path, compress_level=level)

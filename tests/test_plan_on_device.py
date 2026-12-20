@@ -1,4 +1,4 @@
-"""Device tier: zmoe/plan.py against the kernel's own host functions.
+"""These tests belong to the device tier and compare zmoe/plan.py with the kernel's own host functions.
 
 zmoe/plan.py repeats a few closed forms of the kernel (zmoe/kernel/zmoe.py, config.py and op.py) so that it runs without FlyDSL.  The first
 test imports the kernel modules and checks on 10,000 random calls that the two agree.  It compares the tile
@@ -27,7 +27,7 @@ GRIDS = (1, 2, 3, 4, 6, 7, 8, 12, 64, 100, 255, 256, 257, 300, 512, 1000)
 
 
 def routing(rng, M, K, E):
-    """Rows per expert of a random call: at most M per expert and M K in total."""
+    """Rows per expert of a random call, at most M per expert and M K in total."""
     kind = rng.choice(("uniform", "skewed", "balanced", "hot", "few"))
     if kind == "balanced":
         return [M * K // E] * E
@@ -66,7 +66,7 @@ def kernel_view(ZK, OP, cfgs, rows, M, K, H, I, g, wd):  # noqa: E741
 def compare(ZK, OP, cases=10000, seed=0, red_span=None, tail_rule=None):
     """Compare zmoe/plan.py with the kernel modules ZK (zmoe.kernel.zmoe) and OP (zmoe.kernel.op) on random
     calls.  red_span and tail_rule are the kernel's reducer rules where the caller can evaluate them on
-    integers.  Returns the number of cases by cut; an assertion fails on the first difference."""
+    integers.  Returns the number of cases by cut, and an assertion fails on the first difference."""
     rng, ZC, cfgs = random.Random(seed), ZK.ZC, {}
     seen = {"cases": 0, "aligned": 0, "equal-unit": 0, "by work": 0, "direct": 0, "even": 0, "reducer shares": 0}
     for _ in range(cases):
@@ -135,9 +135,9 @@ def test_plan_matches_the_kernel():
 
 
 def test_plan_matches_the_plan_kernel():
-    """Calls above 256 tokens on the device: the real row blocks that the plan kernel wrote, and the schedule the
-    op derives from them, are those of zmoe/plan.py.  On the kernel's own grid the 32-row build lays an expert
-    with several tiles evenly; on a grid given by the caller it keeps the sorter's layout."""
+    """For calls above 256 tokens on the device, the real row blocks that the plan kernel wrote and the schedule
+    the op derives from them are those of zmoe/plan.py.  On the kernel's own grid the 32-row build lays an
+    expert with several tiles evenly, and on a grid given by the caller it keeps the sorter's layout."""
     pytest.importorskip("flydsl")
     import torch
 

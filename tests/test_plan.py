@@ -1,5 +1,5 @@
-"""The planner on the host: the two small plans of the documentation, number by number, and the properties
-every plan must have (each unit owned once, each slab written once)."""
+"""These tests run the planner on the host and check the two small plans of the documentation number by
+number, and the properties every plan must have (each unit owned once, each slab written once)."""
 
 import contextlib
 import io
@@ -29,7 +29,8 @@ M576_ROWS = [
 
 
 def one_token(g):
-    """One token and its eight experts: eight tiles of one row block, 256 units."""
+    """One token and its eight experts, which make eight tiles of one row block
+    each and 256 units in total."""
     return plan([1] * 8, M=1, K=8, g=g)
 
 

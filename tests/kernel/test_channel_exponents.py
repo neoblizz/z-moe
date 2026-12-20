@@ -1,4 +1,5 @@
-"""Channel exponents for the q15 partial outputs (ZMoeConfig.slab_cs, off by default; part of `fast`).
+"""Tests of ZMoeConfig.slab_cs, the channel exponents for the q15 partial outputs.  The field is off by default
+and part of `fast`.
 
 The 8 values of a q15 slot share one exponent, so an output channel far above its slot neighbors costs them bits.
 With the flag the op makes one exponent per (expert, output channel) from the packed down weights, folds it into

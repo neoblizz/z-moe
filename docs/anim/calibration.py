@@ -1,9 +1,10 @@
-"""calibration.png: what a thread trace draws as STALL next to what the matrix unit does, for four kernels.
+"""This script draws calibration.png, which shows what a thread trace draws as STALL next to what the
+matrix unit does, for four kernels.
 
     PYTHONPATH=. python3 docs/anim/calibration.py [--review DIR]
 
-Every number in the frame comes from results/trace_calibration.csv; check() recomputes them and stops on a
-difference.
+Every number in the frame comes from results/trace_calibration.csv, and check() recomputes them and stops
+on a difference.
 """
 
 import csv
@@ -123,8 +124,8 @@ def draw(d):
 
 
 def publish(c, name, review=None, level=7):
-    """Write ../fig/<name>.png in the palette of style.py, deflated at the given level; with a review
-    directory, a copy there."""
+    """Write ../fig/<name>.png in the palette of style.py, deflated at the given level.  With a
+    review directory, also write a copy there."""
     path = os.path.normpath(os.path.join(style.HERE, "..", "fig", name + ".png"))
     im = quantize(c.im).convert("RGB")
     im.save(path, compress_level=level)

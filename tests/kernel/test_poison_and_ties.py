@@ -1,9 +1,9 @@
-"""Unwritten buffers, rounding ties on the TP8 shape, and one test session per GPU.
+"""Tests of unwritten buffers, of rounding ties on the TP8 shape, and of one test session per GPU.
 
-  - No launch reads a byte of the op's work buffers before something wrote it: the first call of a fresh op whose
+  - No launch reads a byte of an op's work buffers before something wrote it.  The first call of a fresh op whose
     buffers are filled with a pattern (support/poison.py) gives the bits of the op without the pattern.
   - The elements outside the tolerance on the DeepSeek-V3 TP8 shard are single rounding ties of h.
-  - A test session takes a lock per GPU and a second session refuses to start (conftest.py); ZMOE_POISON reaches
+  - A test session takes a lock per GPU and a second session refuses to start (conftest.py).  ZMOE_POISON reaches
     a session.
 
     python -m pytest tests/kernel/test_poison_and_ties.py

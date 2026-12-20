@@ -1,4 +1,4 @@
-"""Replayed routing: expert ids recorded from Qwen3-30B-A3B, mapped onto the kernel's shapes.
+"""Tests of replayed routing, which maps expert ids recorded from Qwen3-30B-A3B onto the kernel's shapes.
 
 The tests read the routing trace (ZMOE_ROUTING_TRACE). They check that a replay is repeatable, that a token keeps
 distinct experts, that splitting a source expert in two keeps its load, and that real routing is skewed.

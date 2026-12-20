@@ -1,10 +1,10 @@
-"""Column-frontier reduction (ZMoeConfig.frontier, on by default).
+"""Tests of ZMoeConfig.frontier, the column-frontier reduction, which is on by default.
 
 Every piece publishes how many 64-column groups of its partial are stored, and the reducers of a sorter-plan call
 sum what all writers of their token rows have stored so far.  The tests check the configuration, the two static
 checks on the final ISA of the seven default builds (compile only), the bits against the build without the
 frontier on small and middle shapes and on DeepSeek-V3, delayed wavefronts, the epoch wrap, and a control on
-data: progress words forged to "complete" make y wrong.
+data in which progress words forged to "complete" make y wrong.
 
     python -m pytest tests/kernel/test_column_frontier.py
 """

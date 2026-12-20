@@ -1,8 +1,9 @@
-"""Rows at the rule's own grid (g = None, what a caller runs), held to the reference by the rule of the goal matrix.
+"""Tests of rows at the rule's own grid (g = None, which is what a caller runs).  The rows are held to the reference
+by the rule of the goal matrix.
 
-The goal matrix (goal_matrix.py) passes a grid in every row, and three plans exist only at the rule's grid: the
-even layout of hot experts, the pass-aligned cut, and the lock rule in a call whose grid the rule would align.
-This file runs a sample of such rows and checks which path each one took.
+The goal matrix (goal_matrix.py) passes a grid in every row, and three plans exist only at the rule's grid.
+These are the even layout of hot experts, the pass-aligned cut, and the lock rule in a call whose grid the rule
+would align.  This file runs a sample of such rows and checks which path each one took.
 
     python -m pytest tests/kernel/test_rule_grid.py
 """

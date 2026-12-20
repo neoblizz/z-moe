@@ -1,5 +1,5 @@
-"""ZMoeOp (zmoe/kernel/op.py): the op that picks its tile height, the deferred status check, and the hygiene of
-the kernel's modules (they read no environment variable and have no build switch).
+"""Tests of ZMoeOp (zmoe/kernel/op.py), the op that picks its tile height, of the deferred status check, and of
+the hygiene of the kernel's modules, which read no environment variable and have no build switch.
 
     python -m pytest tests/kernel/test_op.py
 """

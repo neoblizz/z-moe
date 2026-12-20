@@ -1,4 +1,5 @@
-"""Recompute every number that a frame of schedule.gif or cut.gif shows, and fail on a difference.
+"""This script recomputes every number that a frame of schedule.gif or cut.gif shows and fails on a
+difference.
 
     PYTHONPATH=. python3 docs/anim/check_numbers.py
 

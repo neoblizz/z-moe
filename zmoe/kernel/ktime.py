@@ -2,9 +2,9 @@
 #   SPDX-License-Identifier: MIT
 #   Copyright (C) 2024-2026, Advanced Micro Devices, Inc. All rights reserved.
 # The MIT permission notice is reproduced in THIRD-PARTY-NOTICES.md at the root of this repository.
-"""ktime: per-workgroup in-kernel timestamps for Z-MoE (gfx950 / MI355X).
+"""This module provides per-workgroup in-kernel timestamps for Z-MoE (gfx950 / MI355X).
 
-Kernel side (inside a ``flyc.kernel`` body, 64-lane waves, any block size):
+On the kernel side (inside a ``flyc.kernel`` body, 64-lane waves, any block size) it is used like this:
 
     from zmoe.kernel import ktime
     rs = ktime.rec_rsrc(kt_addr, g)            # kt_addr: fx.Int64 kernel argument
@@ -15,28 +15,28 @@ Kernel side (inside a ``flyc.kernel`` body, 64-lane waves, any block size):
     ... reduction (wait + sum) ...
     ktime.stamp(rs, wg, tid, ktime.T_RED_END)
 
-Only the thread with ``tid == 0`` (lane 0 of wave 0) stores; every other lane's store is
-redirected past the end of the buffer resource and dropped by the hardware bounds check, so a
-stamp adds no branch.  A stamp is ``s_memrealtime`` + 2 dword stores.  The read of the clock is an
-SMEM-class instruction: the compiler waits ``lgkmcnt(0)`` to consume it, which also drains
-pending LDS traffic of that wave (do not stamp inside a hot loop).
+Only the thread with ``tid == 0`` (lane 0 of wave 0) stores.  Every other lane's store is redirected
+past the end of the buffer resource and dropped by the hardware bounds check, so a stamp adds no
+branch.  A stamp is ``s_memrealtime`` + 2 dword stores.  The read of the clock is an SMEM-class
+instruction, so the compiler waits ``lgkmcnt(0)`` to consume it, which also drains pending LDS
+traffic of that wave (do not stamp inside a hot loop).
 
-Host side:
+On the host side it is used like this:
 
     kt = ktime.KTimeBuf(g)                      # zeroed int64 [g, 8] tensor on the GPU
     launch(..., kt.addr, ...)
     d = kt.decode()                             # numpy arrays, nanoseconds
     print(ktime.summarize(d))
 
-Record layout, 64 bytes per workgroup (one 64 B line; a 128 B L2 line is shared by 2 WGs):
+A record is 64 bytes per workgroup (one 64 B line, and a 128 B L2 line is shared by 2 WGs) with this layout:
     +0  .. +47   six i64 stamps, ticks of the 100 MHz reference clock (10 ns), 0 = not written
     +48          HW_ID  (s_getreg HW_ID[31:0]): wave[3:0] simd[5:4] cu[11:8] sh[12] se[14:13]
     +52          XCC_ID (s_getreg XCC_ID[3:0])
     +56          workgroup id as seen by the kernel
     +60          MAGIC
-The decoder puts the stamps of all XCDs on one time axis: it assumes that they count the same reference clock.
-A stamp costs about 50 ns when its value feeds a branch (serial clock read) and about
-10-25 ns when it is only stored (measured on the first system).
+The decoder puts the stamps of all XCDs on one time axis, assuming that they count the same reference clock.
+A stamp costs about 50 ns when its value feeds a branch (serial clock read) and about 10-25 ns when
+it is only stored.  Both costs were measured on the first system.
 """
 
 from __future__ import annotations
@@ -105,7 +105,7 @@ def _st(rs, val, lane0, off):
 
 
 def put(rs, wg, tid, slot, t):
-    """Store tick value ``t`` (fx.Int64) into stamp ``slot`` of workgroup ``wg``; thread 0 only."""
+    """Only thread 0 stores tick value ``t`` (fx.Int64) into stamp ``slot`` of workgroup ``wg``."""
     lane0 = fx.Int32(tid) == fx.Int32(0)
     base = fx.Int32(wg) * fx.Int32(REC_BYTES) + fx.Int32(slot) * fx.Int32(8)
     t = fx.Int64(t)
@@ -114,7 +114,7 @@ def put(rs, wg, tid, slot, t):
 
 
 def stamp(rs, wg, tid, slot):
-    """Read the clock and record it; returns the tick value (fx.Int64) for in-kernel use."""
+    """Read the clock, record it and return the tick value (fx.Int64) for in-kernel use."""
     t = now()
     put(rs, wg, tid, slot, t)
     return t
@@ -143,7 +143,8 @@ def decode_hw(hw):
 
 
 class KTimeBuf:
-    """Device buffer of ``g`` records.  ``addr`` is what the kernel takes; ``decode()`` after sync."""
+    """Device buffer of ``g`` records.  ``addr`` is what the kernel takes, and ``decode()`` reads the
+    records after a sync."""
 
     def __init__(self, g, device="cuda"):
         import torch
@@ -165,8 +166,9 @@ class KTimeBuf:
         return decode(self.tensor.cpu().numpy())
 
     def pieces(self, g):
-        """ZMoeConfig.kpass: the per-piece records behind the g workgroup records -> int64 [pieces, 16] ticks (0 = not
-        written): slot 15 = end of the piece's gate / up passes, slot p = end of the epilogue of down pass p."""
+        """With ZMoeConfig.kpass, the per-piece records behind the g workgroup records as int64 [pieces, 16] ticks
+        (0 = not written).  Slot 15 is the end of the piece's gate / up passes, and slot p is the end of the epilogue
+        of down pass p."""
         import torch
 
         torch.cuda.synchronize()
@@ -176,7 +178,8 @@ class KTimeBuf:
 
 
 def decode(raw):
-    """raw: int64 [g, 8].  Returns dict of numpy arrays; times in ns relative to the earliest start."""
+    """raw: int64 [g, 8].
+    Returns a dict of numpy arrays, with times in ns relative to the earliest start."""
     raw = np.asarray(raw).astype(np.int64)
     g = raw.shape[0]
     ticks = raw[:, :NSTAMP].copy()

@@ -1,4 +1,5 @@
-"""real-plans.png: the plans of a real 16-token and a real 64-token decode call, one row of 32 units per tile.
+"""This script draws real-plans.png, which shows the plans of a real 16-token and a real 64-token decode call,
+with one row of 32 units per tile.
 
     PYTHONPATH=. python3 docs/anim/real_plans.py [--review DIR]
 
@@ -69,7 +70,7 @@ def same(what, got, want):
 
 
 def check(d):
-    """The planner's plan for the same rows per expert, compared unit by unit; then every string drawn."""
+    """Compare the planner's plan for the same rows per expert, unit by unit, then every string drawn."""
     allowed = {0}
     for name in CALLS:
         c = d[name]

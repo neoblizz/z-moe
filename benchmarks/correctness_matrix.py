@@ -1,33 +1,38 @@
 #!/usr/bin/env python3
-"""The correctness matrix: 350 rows of shape, routing and grid size against the fp64 reference.
+"""This script runs the correctness matrix, in which 350 rows of shape, routing and grid size are compared with the
+fp64 reference.
 
-What it shows. The kernel's output is inside the tolerance of `zmoe.tolerance` for grid sizes 1, 2, 7, 64, 255, 256
-and 257, on every routing we could think of, and it repeats bit for bit. A row is one (shape, weights, routing,
-grid): 20 full calls, each into an output filled with NaN.
+The script shows that the kernel's output is inside the tolerance of `zmoe.tolerance` for grid sizes 1, 2, 7, 64,
+255, 256 and 257, on every routing we could think of, and that it repeats bit for bit. A row is one
+(shape, weights, routing, grid) and consists of 20 full calls, each into an output filled with NaN.
 
-Shapes: small (E 128, K 8, H 256, I 512) with MXFP4 and with bf16 weights; dsv3, the DeepSeek-V3 layer (E 256, K 8,
-H 7168, I 2048) with MXFP4 weights; tp8, one of eight tensor-parallel shards of it (I 256) with MXFP4 weights.
-Routing: uniform, Zipf, replayed prefill and decode, all tokens on one set of experts, one token, fewer routes than
-workgroups, 40 experts used and the rest empty, ragged row counts (1 to M rows an expert, none a multiple of the
-tile height), and on the two large shapes the balanced 4,096-token point. A second block repeats some of them on
-other weights and seeds.
+The small shape (E 128, K 8, H 256, I 512) is run with MXFP4 and with bf16 weights. The dsv3 shape is the
+DeepSeek-V3 layer (E 256, K 8, H 7168, I 2048) with MXFP4 weights, and the tp8 shape is one of eight
+tensor-parallel shards of it (I 256) with MXFP4 weights.
+The routings are uniform, Zipf, replayed prefill and decode, all tokens on one set of experts, one token, fewer
+routes than workgroups, 40 experts used and the rest empty, and ragged row counts (1 to M rows an expert, none a
+multiple of the tile height). On the two large shapes the balanced 4,096-token point is run as well. A second block
+repeats some of these routings on other weights and seeds.
 
-Columns: err/tol is the largest |y - bf16(ref)| / (2 ulp + 1e-3 rms(ref)) over the elements, so a value up to 1
-means every element is inside. outside counts the elements above 1. ties says whether those are rounding ties of
-the intermediate h: the kernel rounds h to bf16 from fp32 accumulators and the reference from fp64, so an h that
-lies within 0.001 ulp of a tie can go the other way (`explain_ties`). rep counts the launches whose bits equal the
-first one's. st is the status word, the retries and the fallbacks of the op.
+The err/tol column is the largest |y - bf16(ref)| / (2 ulp + 1e-3 rms(ref)) over the elements, so a value up to 1
+means every element is inside. The outside column counts the elements above 1, and the ties column says whether
+those are rounding ties of the intermediate h. The kernel rounds h to bf16 from fp32 accumulators and the reference
+rounds it from fp64, so an h that lies within 0.001 ulp of a tie can go the other way (see `explain_ties`). The rep
+column counts the launches whose bits equal the first one's, and the st column is the status word, the retries and
+the fallbacks of the op.
 
-Status: PASS (no NaN, nothing outside, all launches bit-equal, status 0, no retry), PASS(ties) (the same, with
-elements outside that are all explained as ties of h), FAIL otherwise. A FAIL row is printed with its numbers.
+The status of a row is PASS (no NaN, nothing outside, all launches bit-equal, status 0, no retry), PASS(ties) (the
+same, with elements outside that are all explained as ties of h), and FAIL otherwise. A FAIL row is printed with
+its numbers.
 
-Needs: one MI355X with about 40 GB free, FlyDSL, and the routing trace (--trace FILE or ZMOE_ROUTING_TRACE).
-Time: 7 minutes when the kernels are in FlyDSL's cache; a first run also compiles about 20 builds.
+The script needs one MI355X with about 40 GB free, FlyDSL, and the routing trace
+(--trace FILE or ZMOE_ROUTING_TRACE).
+A run takes 7 minutes when the kernels are in FlyDSL's cache. A first run also compiles about 20 builds.
 
     python benchmarks/correctness_matrix.py --trace routing_trace.npz
     python benchmarks/correctness_matrix.py --shapes small --launches 5 --trace routing_trace.npz
 
-Exit status: 1 when a row fails.
+The exit status is 1 when a row fails.
 """
 
 from __future__ import annotations
@@ -55,14 +60,14 @@ TRACE = [None]  # the routing trace file of this run
 
 
 def explain_ties(inp, y, ref, window=0.03, max_flips=4, min_effect=MIN_EFFECT):
-    """Are the elements outside the tolerance rounding ties of the intermediate h? Checked token by token.
+    """Check, token by token, whether the elements outside the tolerance are rounding ties of the intermediate h.
 
     A neuron whose exact h lies within `window` ulp of a bf16 rounding tie may be rounded to the other neighbor.
     That moves the token's output row by w * ulp(h_j) * down[:, j]. For every token with an element outside the
-    tolerance, choose at most `max_flips` such neurons: greedily among the 64 candidates nearest their tie, the one
-    that removes the most elements outside; if that does not clear the token, a least-squares fit over all
-    candidates, rounded to 0 or 1. Then require that with exactly those neurons rounded the other way EVERY element
-    of the token is inside the unchanged tolerance.
+    tolerance, choose at most `max_flips` such neurons. Choose them greedily among the 64 candidates nearest their
+    tie, each time the one that removes the most elements outside. If that does not clear the token, use a
+    least-squares fit over all candidates, rounded to 0 or 1. Then require that with exactly those neurons rounded
+    the other way EVERY element of the token is inside the unchanged tolerance.
 
     A candidate is a near-tie neuron whose flip can move some element of the row by `min_effect` * rms(ref). The
     distance from the tie and the size of the flip are taken in the binade of the exact h.
@@ -146,7 +151,7 @@ def draw(M, routing, W, seed):
 
 
 def custom(W, M, ids, name, seed=0):
-    """A call with hand-made expert ids; x and the token weights are those of the uniform draw of `seed`."""
+    """A call with hand-made expert ids. Its x and token weights are those of the uniform draw of `seed`."""
     base = workloads.make_inputs(M, weights=W, seed=seed)
     ids = torch.as_tensor(ids, dtype=torch.int32, device=DEV).contiguous()
     assert ids.shape == (M, W.K) and all(len(set(r)) == W.K for r in ids.tolist())
@@ -188,8 +193,8 @@ def cases(shape, W):
 
 
 def other_draws(shape, W):
-    """The second block: other weights (seed 7; the shard: seed 9) and other routing seeds. It holds the draws on
-    which elements outside the tolerance were first found."""
+    """The second block, with other weights (seed 7, and seed 9 for the shard) and other routing seeds. It holds
+    the draws on which elements outside the tolerance were first found."""
     if shape == "dsv3_tp8":
         return [(f"tp8 draw: uniform, seed {sd}", draw(M, "uniform", W, sd)) for M, sd in TP8_DRAWS]
     if shape == "dsv3":

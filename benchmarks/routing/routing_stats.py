@@ -1,4 +1,4 @@
-"""Statistics of a routing capture, and the small trace file that zmoe.workloads replays.
+"""This script computes statistics of a routing capture and cuts the small trace file that zmoe.workloads replays.
 
     python benchmarks/routing/routing_stats.py stats routing_full.npz --json routing_stats.json > routing_stats.txt
     python benchmarks/routing/routing_stats.py subset routing_full.npz routing_trace.npz \
@@ -14,11 +14,12 @@ then statistics per call. A call is one invocation of an MoE layer with M tokens
     decode    M tokens drawn at random from the assistant positions of all sessions (decode under teacher forcing)
     gen       M tokens drawn at random from the free-running greedy generations
     uniform / zipf   synthetic references with the same E and K, defined as in zmoe/workloads.py
-Per call: active experts, rows of the fullest expert over the mean (k M / E), coefficient of variation of the rows
-per expert, share of the rows on the 8 fullest experts, and three numbers for tiles of 64 rows: the number of tiles
-sum_e ceil(c_e / 64), fill = k M / (64 tiles), and the share of rows in tiles that are not full. Every number is the
-median over the layers and --nsamp samples. Time: 2 s on one CPU core for a file of 3 layers (measured); we did not
-time the 48 layers of a whole capture.
+The statistics per call are the number of active experts, the rows of the fullest expert over the mean (k M / E),
+the coefficient of variation of the rows per expert, the share of the rows on the 8 fullest experts, and three
+numbers for tiles of 64 rows. These three are the number of tiles sum_e ceil(c_e / 64), fill = k M / (64 tiles),
+and the share of rows in tiles that are not full. Every number is the median over the layers and --nsamp
+samples. We measured a run time of 2 s on one CPU core for a file of 3 layers, and we did not time the 48
+layers of a whole capture.
 
 `subset` keeps the layers of --layers and, of every session, the first --per-session tokens that are not system
 prompt or tool definitions. It stores the first --cold tokens of the first session as cold_ids, keeps the generated

@@ -1,11 +1,13 @@
-"""Where the layer sits in a model: an MoE block in plain torch, then the same block on MoEFFN.
+"""This example builds an MoE block in plain torch and then the same block on MoEFFN, to show
+where the layer sits in a model.
 
     python examples/02_from_torch.py
 
-`PlainMoE` is the block as model code has it: a router, a top-k, and three Linear layers per
-expert, called in a loop over the experts. `FusedMoE` keeps the router and gives the experts'
-weights, stacked, to `zmoe.MoEFFN`: the loop becomes one call. Both run in bf16. They differ by
-rounding: the plain block rounds to bf16 after every operation, MoEFFN rounds h once and y once.
+`PlainMoE` is the block as model code has it. It has a router, a top-k, and three Linear layers
+per expert, which are called in a loop over the experts. `FusedMoE` keeps the router and gives
+the stacked weights of the experts to `zmoe.MoEFFN`, so the loop becomes one call. Both blocks
+run in bf16, and they differ by rounding. The plain block rounds to bf16 after every operation,
+whereas MoEFFN rounds h once and y once.
 Expected output (the digits of the last line depend on the torch build):
 
     plain block: y (32, 128) torch.bfloat16
@@ -13,7 +15,7 @@ Expected output (the digits of the last line depend on the torch build):
     largest difference: 2.5 % of the output's rms
 
 On an MI355X with FlyDSL the second line ends in `backend kernel`. The last line read 2.7 % on
-system B on day 9: there the plain block runs on the GPU as well.
+system B on day 9, where the plain block runs on the GPU as well.
 """
 
 import torch
@@ -23,7 +25,7 @@ import zmoe
 
 
 def route(router: nn.Linear, x: torch.Tensor, top_k: int):
-    """Expert ids and weights [M, K] of every token: the top-k of the router's softmax."""
+    """Top-k expert ids and weights [M, K] of every token, from the router's softmax."""
     weights, ids = torch.softmax(router(x).float(), dim=-1).topk(top_k, dim=-1)
     return ids, weights / weights.sum(dim=-1, keepdim=True)
 
@@ -56,7 +58,7 @@ class PlainMoE(nn.Module):
 
 
 class FusedMoE(nn.Module):
-    """The same block: the router stays, the experts are one MoEFFN."""
+    """The same block with its router and one MoEFFN as its experts."""
 
     def __init__(self, plain: PlainMoE):
         super().__init__()

@@ -1,5 +1,5 @@
-"""The algorithm in plain torch (zmoe.sketch) against the fp64 reference: every grid gives the same y within
-the tolerance, on uniform, skewed and adversarial routing, with bf16 weights."""
+"""These tests check that the algorithm in plain torch (zmoe.sketch) gives the same y as the fp64 reference
+within the tolerance for every grid, on uniform, skewed and adversarial routing, with bf16 weights."""
 
 import contextlib
 import doctest

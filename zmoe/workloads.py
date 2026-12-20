@@ -1,15 +1,16 @@
-"""Workloads of the experiments: layer shapes, synthetic weights and routing generators.
+"""This module defines the workloads of the experiments, which consist of layer shapes, synthetic
+weights and routing generators.
 
     W = make_weights("toy", "mxfp4", seed=0)      # weights of one layer; keep them, they are large
     inp = make_inputs(64, "uniform", W, seed=0)   # x, topk_ids, topk_weights for 64 tokens
     y_ref = inp.reference()                       # fp64 [M, H]
 
-Everything is drawn from seeded torch generators: the weights on the device they live on, x and
-the routing on the CPU. The same seed, device type and torch build give the same tensors, and
-the published output hashes are computed from exactly these. Another torch build or another
-device type can give other values.
+Everything is drawn from seeded torch generators. The weights are drawn on the device they live
+on, and x and the routing are drawn on the CPU. The same seed, device type and torch build give
+the same tensors, and the published output hashes are computed from exactly these. Another torch
+build or another device type can give other values.
 
-Routing kinds (`routing=`):
+The kinds of routing (`routing=`) are:
 
     "uniform"   every token draws K distinct experts uniformly
     "zipf"      K distinct experts drawn with p_e proportional to 1 / (e + 1): expert 0 is the hottest
@@ -19,8 +20,8 @@ Routing kinds (`routing=`):
     "replay:<kind>[:L<layer>]"   expert ids recorded from a model, read from a trace file
                 (`replay_routing`); kind is prefill, cold, decode or gen
 
-The token weights are a softmax over K normal draws in every kind: the kernel's time does not
-depend on them.
+The token weights are a softmax over K normal draws in every kind, because the kernel's time
+does not depend on them.
 """
 
 from __future__ import annotations
@@ -53,11 +54,11 @@ TRACE_ENV = "ZMOE_ROUTING_TRACE"
 
 @dataclass
 class Weights:
-    """The weights of one layer. `gate_up` is [E, 2I, H] (per expert: I gate rows, then I up
+    """The weights of one layer. `gate_up` is [E, 2I, H] (per expert, I gate rows and then I up
     rows) and `down` is [E, H, I], both bf16. With MXFP4 they hold the quantized values, and the
     four `*_codes` / `*_scales` tensors hold the codes in the logical layout of `zmoe.mxfp4`.
 
-    `shared=True` adds one expert that every token routes to with weight 1: it has id E - 1 and
+    `shared=True` adds one expert that every token routes to with weight 1. It has id E - 1 and
     takes the last of the K slots, so E and K are one larger than in `SHAPES`.
     """
 
@@ -90,12 +91,12 @@ class Weights:
 
     @property
     def bytes_per_weight(self) -> float:
-        """2 for bf16; 0.53125 for MXFP4 (4 bits and 1 / 32 of a scale byte)."""
+        """2 for bf16, 0.53125 for MXFP4 (4 bits and 1 / 32 of a scale byte)."""
         return 2.0 if self.weight_format == "bf16" else 0.53125
 
     def packed(self) -> tuple[Tensor, Tensor, Tensor, Tensor]:
-        """(w1, s1, w2, s2): the MXFP4 codes and scales in the byte order the kernel reads. They
-        are copies: 6 GB more for the DeepSeek-V3 shape."""
+        """(w1, s1, w2, s2), the MXFP4 codes and scales in the byte order the kernel reads. They
+        are copies, which take 6 GB more for the DeepSeek-V3 shape."""
         if self.weight_format != "mxfp4":
             raise ValueError("packed() needs weights made with weight_format='mxfp4'")
         return (
@@ -113,11 +114,11 @@ def make_weights(
     seed: int = 0,
     device: str | torch.device | None = None,
 ) -> Weights:
-    """Draw the weights of a layer of `SHAPES[shape]`: normal, scaled by 1 / sqrt(fan-in).
+    """Draw normal weights, scaled by 1 / sqrt(fan-in), for a layer of `SHAPES[shape]`.
 
     Expert e depends on (seed, e, H, I, weight_format) alone, so an expert is the same with and
-    without the shared one. `device=None` is the GPU when torch sees one, else the CPU. The
-    DeepSeek-V3 shape takes 22.5 GB as bf16; MXFP4 adds 6 GB of codes and scales.
+    without the shared one. `device=None` is the GPU when torch sees one and the CPU otherwise.
+    The DeepSeek-V3 shape takes 22.5 GB as bf16, and MXFP4 adds 6 GB of codes and scales.
     """
     if weight_format not in ("bf16", "mxfp4"):
         raise ValueError(f"weight_format must be 'bf16' or 'mxfp4'; got {weight_format!r}")
@@ -197,10 +198,10 @@ _TRACES: dict = {}
 
 
 def load_trace(path: str | None = None) -> dict:
-    """Read a routing trace: the `.npz` file at `path`, or at the environment variable
+    """Read a routing trace from the `.npz` file at `path`, or at the environment variable
     ZMOE_ROUTING_TRACE.
 
-    The arrays of the file:
+    The file holds these arrays:
 
         ids       [T, L, 8] uint8  the 8 experts of every token at L layers, most probable first
         role      [T]              1 user text, 2 tool result, 3 model output; tokens in session order
@@ -245,7 +246,7 @@ def replay_routing(
 ) -> Tensor:
     """Expert ids [M, K_routed] int64 replayed from a trace and mapped onto E_routed experts.
 
-    The kinds:
+    The kinds are:
 
         "prefill"  M consecutive new tokens (user text and tool results) in session order, from
                    a start that `seed` picks
@@ -257,10 +258,10 @@ def replay_routing(
     `layer` is one of `replay_layers()`, by default the middle one.
 
     The trace has E_src experts and E_routed must be r E_src. Source expert e becomes one of
-    r e .. r e + r - 1, drawn uniformly per (token, slot): a token keeps K distinct experts and
-    the load of a source expert splits evenly over its r children. With r above 1 this is the
-    routing of the source model stretched over more experts, not the routing of the larger model.
-    K_routed below the trace's K keeps the most probable experts.
+    r e .. r e + r - 1, drawn uniformly per (token, slot), so a token keeps K distinct experts
+    and the load of a source expert splits evenly over its r children. With r above 1 this is
+    the routing of the source model stretched over more experts and is not the routing of the
+    larger model. K_routed below the trace's K keeps the most probable experts.
     """
     import numpy as np
 
@@ -294,8 +295,8 @@ def replay_routing(
 # ------------------------------------------------------------------------------------------- inputs
 @dataclass
 class MoEInputs:
-    """One call: x [M, H] bf16, topk_ids [M, K] int32 and topk_weights [M, K] fp32, on the
-    device of the weights `W`."""
+    """One call, with x [M, H] bf16, topk_ids [M, K] int32 and topk_weights [M, K] fp32,
+    all on the device of the weights `W`."""
 
     W: Weights
     M: int
@@ -322,7 +323,7 @@ class MoEInputs:
         return int((self.counts > 0).sum())
 
     def reference(self, round_h: bool = True) -> Tensor:
-        """`moe_ffn_reference` of this call, fp64 [M, H]; computed once per `round_h`."""
+        """`moe_ffn_reference` of this call, fp64 [M, H], computed once per `round_h`."""
         if round_h not in self._ref:
             self._ref[round_h] = moe_ffn_reference(
                 self.x, self.topk_ids, self.topk_weights, self.W.gate, self.W.up, self.W.down, round_h=round_h
@@ -339,7 +340,7 @@ def make_inputs(
     **weights_kw,
 ) -> MoEInputs:
     """Draw one call of M tokens for `weights` (made with `make_weights(seed=seed, **weights_kw)`
-    when none are given): x is normal, the routing is of the kind `routing`."""
+    when none are given). x is normal and the routing is of the kind `routing`."""
     W = weights if weights is not None else make_weights(seed=seed, **weights_kw)
     dev = W.gate_up.device
     g = torch.Generator(device="cpu")

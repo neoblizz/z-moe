@@ -1,23 +1,24 @@
-"""Static LDS check: finds, in the final ISA of a kernel, an LDS read that an asynchronous load into LDS can overtake.
+"""This module is the static LDS check, which reads the final ISA of a kernel and finds an LDS read that an
+asynchronous load into LDS can overtake.
 
     python -m zmoe.kernel.checks.ldschk FILE.s [FILE.s ...] [--fp4 | --bf16] [-v]      exit status 1 on a violation
 
 --fp4 applies rule R2 (for the compute kernel of an MXFP4 build).  A file whose path contains "fp4" gets it too,
 unless --bf16 is given.  -v prints every load into LDS that is issued with a read pending.
 
-The hazard: an LDS read (`ds_read*`) that has been issued but not waited for (`s_waitcnt lgkmcnt`) is NOT ordered
-against a younger asynchronous load into LDS (`buffer_load ... lds`, "DMA" below) of the same wavefront.  When the CU
-holds wavefronts of another workgroup the read can return the bytes the load wrote.  That is how builds with bf16
-weights came out a few ulp off, with status 0, in 45 % of the launches next to a second process on the same GPU
-(docs/03-the-kernel.md).
+The hazard is that an LDS read (`ds_read*`) that has been issued but not waited for (`s_waitcnt lgkmcnt`) is NOT
+ordered against a younger asynchronous load into LDS (`buffer_load ... lds`, "DMA" below) of the same wavefront.
+When the CU holds wavefronts of another workgroup the read can return the bytes the load wrote.  That is how builds
+with bf16 weights came out a few ulp off, with status 0, in 45 % of the launches next to a second process on the
+same GPU (docs/03-the-kernel.md).
 
-What is computed (a forward dataflow over the control-flow graph of the kernel, labels and branches of the final
-ISA; no loop is special): at every instruction the SET OF POSSIBLE SEQUENCES of LDS reads that are issued and not
-yet waited for.  `s_waitcnt lgkmcnt(n)` leaves at most the n youngest reads pending (LDS data returns in issue
-order; LDS stores and scalar-memory loads are NOT counted against n: the conservative choice, more reads stay
-pending).  `s_barrier` does not complete a read.
+At every instruction the check computes the SET OF POSSIBLE SEQUENCES of LDS reads that are issued and not yet waited
+for.  The computation is a forward dataflow over the control-flow graph of the kernel (the labels and branches of the
+final ISA), and no loop is special.  `s_waitcnt lgkmcnt(n)` leaves at most the n youngest reads pending (LDS data
+returns in issue order).  LDS stores and scalar-memory loads are NOT counted against n.  That is the conservative
+choice, because more reads stay pending.  `s_barrier` does not complete a read.
 
-Classes (from the instruction text alone, no addresses):
+The classes are decided from the instruction text alone, without addresses:
   DMA     `nt`  : a weight / scale load into a ring slot (AUXW in kernel/config.py = non-temporal);
           else  : an operand load into a chunk buffer (stage).
   read    operand: (MXFP4) `ds_read_b128` at an offset that is not a multiple of 1024 (the operand of sub-steps 1 .. 3
@@ -26,17 +27,18 @@ Classes (from the instruction text alone, no addresses):
                    MXFP4 weights go through an upconvert, never straight into an MFMA);
           other  : everything else (ring fragment, scale word, plan / reducer scratch, "dp" operand of sub-step 0).
 
-Rules (`check`):
+The rules that `check` applies are:
   R1  at a DMA every pending read is of class operand (the operand chunk being read is another LDS region than the
-      ring; nothing else may be in flight when a load into LDS is issued);
+      ring, and nothing else may be in flight when a load into LDS is issued);
   R2  (MXFP4) at a DMA that is not `nt` (a chunk buffer) NOTHING is pending (the buffer of the chunk being read is
       staged only behind an explicit wait and the barrier).  bf16 builds stage chunk xi + 1 while they read chunk
-      xi (another buffer): this tool cannot tell the two buffers apart, so R2 is not applied to them;
+      xi (another buffer).  This tool cannot tell the two buffers apart, so R2 is not applied to them;
   R3  at an `s_barrier` nothing is pending (what another wavefront may overwrite behind the barrier has been read).
-R1 and R3 are applied to every kernel (compute, plan and the sorter's); R2 only to the compute kernel of an MXFP4
+R1 and R3 are applied to every kernel (compute, plan and the sorter's), and R2 only to the compute kernel of an MXFP4
 build.
 
-Python only: no GPU and no FlyDSL.  The input is the listing FlyDSL writes as NN_final_isa.s (see halfcopy.py)."""
+The check is plain Python and runs without a GPU and without FlyDSL.  The input is the listing FlyDSL writes
+as NN_final_isa.s (see halfcopy.py)."""
 import re
 import sys
 
@@ -75,7 +77,8 @@ class Isa:
     # ---- classes
     def mfma_b(self, i):
         """The result of the read at line i is the second source of an MFMA on some path and the first on none
-        (None: not decided).  Paths: fall-through and branch targets, until the result registers are redefined."""
+        (None: not decided).  The paths follow fall-through and branch targets until the result registers are
+        redefined."""
         dst = self.reads[i]["dst"]
         rs = _regs(dst)
         seen, work, found = set(), [i + 1], None

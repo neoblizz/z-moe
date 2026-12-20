@@ -1,4 +1,5 @@
-"""The correctness matrix: grids x routing x shape x weight format against the fp64 reference.
+"""This script runs the correctness matrix of grids x routing x shape x weight format
+against the fp64 reference.
 
     python tests/kernel/goal_matrix.py [--shapes small,dsv3,tp8] [--launches 20] [--json out.json]
 

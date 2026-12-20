@@ -1,10 +1,11 @@
-"""launch-timeline.png: the 256 launch ids of a real 576-token call, before and after the even layout.
+"""This script draws launch-timeline.png, which shows the 256 launch ids of a real 576-token call before and
+after the even layout.
 
     PYTHONPATH=. python3 docs/anim/launch_timeline.py [--review DIR]
 
-One row per launch id, sorted by its end of work: blue to the end of work, empty (the surface) to the end of the flag
-wait, aqua to the end.  The data is results/launch_timeline_m576.csv (a build that stamps its phases,
-medians over 12 launches).  check() recomputes every number of the frame and stops on a difference.
+There is one row per launch id, sorted by its end of work.  A row is blue to the end of work, empty (the surface)
+to the end of the flag wait and aqua to the end.  The data is results/launch_timeline_m576.csv (medians over 12
+launches of a build that stamps its phases).  check() recomputes every number of the frame and stops on a difference.
 """
 
 import csv
@@ -33,7 +34,7 @@ WORK_OF_IDLE_US, EMPTY_TO_US = 3, 680  # an id without a tile: its work ends ins
 
 
 def load():
-    """Per arm: the launch ids sorted by end of work, as (start, end of work, end of flag wait, end, row blocks)."""
+    """Per arm, the launch ids sorted by end of work, as (start, end of work, end of flag wait, end, row blocks)."""
     d = {a: [] for a in ARMS}
     for r in csv.DictReader(open(os.path.join(RESULTS, "launch_timeline_m576.csv"), newline="")):
         d[r["arm"]].append((float(r["work_end_us"]), int(r["launch_id"]), float(r["start_us"]),

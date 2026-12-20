@@ -1,14 +1,16 @@
-"""Lane check of machine IR: finds the use of a lane of a partly defined register that some path did not define.
+"""This module is the lane check of machine IR, which finds the use of a lane of a partly defined register that some
+path did not define.
 
     python -m zmoe.kernel.checks.lanecheck FILE.mir [--max 20] [--quiet] [--strict]      exit status 1 on a violation
 
 The input is the MIR text of `llc -stop-after=greedy`, i.e. the machine IR behind the scalar register allocator.  The
-check goes with compiler_patches/: it shows the defect of LLVM issue llvm/llvm-project#225054 one stage before the
-final ISA, and that the patch removes it.  It is a text analysis of one function; it does not verify the machine IR as a whole.
+check goes with compiler_patches/ because it shows the defect of LLVM issue llvm/llvm-project#225054 one stage before
+the final ISA, and that the patch removes it.  It is a text analysis of one function and does not verify the
+machine IR as a whole.
 
-Forward must-dataflow over the control-flow graph. Tracked: for every virtual register the set of its 32-bit lanes
-(sub0, sub1, ...) that hold a defined value, and for every stack slot the set of lanes that were stored from a
-defined lane. Transfer:
+The analysis is a forward must-dataflow over the control-flow graph. It tracks, for every virtual register, the set
+of its 32-bit lanes (sub0, sub1, ...) that hold a defined value, and for every stack slot the set of lanes that were
+stored from a defined lane. The transfer functions are:
   %v = ...                      all lanes of %v defined
   [undef] %v.subX = ...         the lanes of subX added (with sub-register liveness `undef` only says that the other
                                 lanes are not read; lanes defined earlier keep their value)
@@ -18,12 +20,12 @@ defined lane. Transfer:
 At a join the sets are intersected. A VIOLATION is a use `%v.subX` (not flagged undef) of a lane that is not defined
 on some path while other lanes of %v are. The register allocator's own liveness never allows that, except through a
 stack slot whose lanes were overwritten by the spill of a partly defined register (LLVM issue
-llvm/llvm-project#225054). A register of which NO lane is defined on some path is counted as UNDEFPATH: the source
+llvm/llvm-project#225054). A register of which NO lane is defined on some path is counted as UNDEFPATH. The source
 program leaves the value undefined there (e.g. an undef PHI input) and the allocator stores nothing. A full-register
 use (by an instruction other than a spill or a copy) of a register is a VIOLATION too if one of its undefined lanes
-is undefined BECAUSE a reload read it from a slot that did not hold it. Otherwise it is counted as FULLUSE: the source
-program itself reads a lane that is defined on some paths only (an IMPLICIT_DEF'd half of a packed operand, a resource
-word under a branch). FULLUSE is not part of the exit status unless --strict is given."""
+is undefined BECAUSE a reload read it from a slot that did not hold it. Otherwise it is counted as FULLUSE. The source
+program itself then reads a lane that is defined on some paths only (an IMPLICIT_DEF'd half of a packed operand, a
+resource word under a branch). FULLUSE is not part of the exit status unless --strict is given."""
 import re
 import sys
 

@@ -1,7 +1,8 @@
-"""A minimal reproducer, without Z-MoE: does an LDS read that is still in flight return what a younger asynchronous
-load into LDS (`buffer_load ... lds`) wrote to the same bytes?
+"""This script is a minimal reproducer, without Z-MoE, that tests whether an LDS read that is still in flight returns
+what a younger asynchronous load into LDS (`buffer_load ... lds`) wrote to the same bytes.
 
-One kernel, g workgroups of 256 lanes; every wavefront owns 1 KiB of LDS (16 B per lane).  Per iteration:
+The reproducer is one kernel with g workgroups of 256 lanes, and every wavefront owns 1 KiB of LDS (16 B per lane).
+Every iteration does the following:
     ds_write   the lane's 16 B  <- a pattern P(i, lane)            ; s_waitcnt lgkmcnt(0)
     ds_read    the lane's 16 B  -> v                               (issued, NOT waited for)
     [mode "wait": s_waitcnt lgkmcnt(0)]                            (the control: the read is complete first)
@@ -9,12 +10,12 @@ One kernel, g workgroups of 256 lanes; every wavefront owns 1 KiB of LDS (16 B p
                                                                     mode "mem": 16 B per lane of a buffer that holds SRC)
     s_waitcnt vmcnt(0) lgkmcnt(0)
     count per lane: v == P (right), v == 0 / SRC (the read returned what the younger load wrote), anything else
-The order `ds_read ; buffer_load lds ; s_waitcnt lgkmcnt(0)` is what LLVM emitted for the bf16 sweeps of Z-MoE: the
-compiler's own wait for the read sits in front of the first use of v, behind the load.
+The order `ds_read ; buffer_load lds ; s_waitcnt lgkmcnt(0)` is what LLVM emitted for the bf16 sweeps of Z-MoE.
+The compiler's own wait for the read then sits in front of the first use of v, behind the load.
 
     python tests/kernel/support/lds_race.py --modes oob,wait,mem --iters 2000 --launches 200 [--g 256]
 
-The kernel is racy on purpose.  Run it only on a GPU that nobody else uses; test_lds_races.py runs it under the
+The kernel is racy on purpose.  Run it only on a GPU that nobody else uses.  test_lds_races.py runs it under the
 marker `controls`."""
 import argparse
 import os

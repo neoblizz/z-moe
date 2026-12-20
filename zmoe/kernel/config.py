@@ -717,8 +717,9 @@ class ZMoeConfig:
         return self
 
     def _fast_fields(self):
-        """`fast`: the fields the preset switches on in THIS build, from its structure (weight type, tile height, plan);
-        never a field the caller named, never one the build cannot take (the assertions of __post_init__)."""
+        """The fields that the preset `fast` switches on in THIS build, from its structure (weight type, tile height,
+        plan).  They never include a field that the caller named or one that the build cannot take (the assertions of
+        __post_init__)."""
         if not (self.fast and self.w_dtype == "fp4" and self.BM in (16, 32, 64, 128, 256) and self.H % 64 == 0 and self.NFC >= 2 and not self.dump_h):
             return ()
         on = []
@@ -912,8 +913,8 @@ class ZMoeConfig:
         return 1 if self._direct[0] and M <= self.BM and M * self.K <= 256 else 2 if self._direct[1] and M <= DMAX else 0
 
     def g_slots(self, nme):
-        """Units per gate/up pass for a tile with nme real 16-row blocks: full passes of the first size (as many
-        as the ring and the accumulators hold), then the binary remainder."""
+        """Units per gate/up pass for a tile with nme real 16-row blocks.  The first size is that of the full
+        passes (as many as the ring and the accumulators hold), and the rest are for the binary remainder."""
         top = max(1, min(self.NFC // 2, self.NACC // (2 * nme)))
         top -= top % 2 if top > 1 else 0
         return (top,) + tuple(n for n in (4, 2, 1) if n < top)
@@ -942,7 +943,8 @@ def unit_range(w, T_, ge):
 def kb_gate(T_, ge):
     """The gate of a call for the gated chain (ZMoeConfig.nla = "gate1").  The call takes that chain iff its T_ units on
     ge working ranks leave every rank at most one unit (the equal-unit cut, the grid rule's slices and the pass-aligned
-    cut give every rank at most ceil(T_ / ge)).  Device code (DSL values) and host mirror (Python ints)."""
+    cut give every rank at most ceil(T_ / ge)).  The function is shared by the device code (DSL values) and the host
+    mirror (Python ints)."""
     return T_ <= ge
 
 

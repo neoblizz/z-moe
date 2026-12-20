@@ -1,10 +1,10 @@
-"""moe_ffn: the layer as a function of its weights.
+"""This module defines moe_ffn, the layer as a function of its weights.
 
     y = moe_ffn(x, topk_ids, topk_weights, gate, up, down)
 
-The kernel needs state per set of weights: compiled kernels, work buffers and, for bf16 weights,
-a copy in its own load order. The function keeps that state in a cache of `CACHE_SIZE` layers.
-For a layer that lives as long as its model, hold a `zmoe.MoEFFN`.
+For each set of weights the kernel needs state, which consists of compiled kernels, work buffers
+and, for bf16 weights, a copy in its own load order. The function keeps that state in a cache of
+`CACHE_SIZE` layers. For a layer that lives as long as its model, hold a `zmoe.MoEFFN`.
 """
 
 from __future__ import annotations
@@ -40,10 +40,10 @@ def moe_ffn(
     `weight_format="mxfp4"`, which quantizes the weights at the first call.
 
     The cache is keyed on the addresses and shapes of the three weight tensors and holds their
-    version counters: a tensor changed in place gets a new layer at the next call. An entry keeps its
-    weights alive, and on the kernel a bf16 entry also holds the kernel's copy of them, as many
-    bytes again. The fifth set of weights evicts the one used longest ago; `clear_cache()`
-    drops all.
+    version counters, so a tensor changed in place gets a new layer at the next call. An entry
+    keeps its weights alive, and on the kernel a bf16 entry also holds the kernel's copy of them,
+    as many bytes again. The fifth set of weights evicts the one used longest ago, and
+    `clear_cache()` drops all of them.
     """
     weights, top_k = (gate, up, down), topk_ids.shape[-1]
     stamps = [stamp(w) for w in weights]

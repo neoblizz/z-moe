@@ -1,4 +1,5 @@
-"""The examples print what their docstrings say."""
+"""These tests check that the examples print what
+their docstrings say."""
 
 import ast
 import os

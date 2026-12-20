@@ -1,8 +1,9 @@
-"""reduce.gif: twelve pieces store to twelve private slabs, six flags are set, six reducers sum equal shares of y.
+"""This script draws reduce.gif, in which twelve pieces store to twelve private slabs, six flags are set and six
+reducers sum equal shares of y.
 
     PYTHONPATH=. python3 docs/anim/reduce.py [--review DIR]
 
-Every number in a frame comes from data(), which asks the planner; check() recomputes them from the
+Every number in a frame comes from data(), which asks the planner.  check() recomputes them from the
 planner's own functions in zmoe.kernel.cut and stops the script on a difference.
 """
 
@@ -71,7 +72,7 @@ def same(what, got, want):
 
 
 def check(d):
-    """Every number a frame can show, recomputed without zmoe.plan; then every string drawn is compared."""
+    """Recompute every number a frame can show, without zmoe.plan, and then compare every string drawn."""
     U, tiles, H = 32, len(IDS[0]), 7168  # one token: every expert of it is one tile of one row block
     T = tiles * U
     ge, cut, tw = zc.cut_table([1] * tiles, U, G, zc.model(H, 0, 1))
@@ -139,9 +140,13 @@ def slab_xy(i):
 
 
 def frame(d, caption, blocks=None, flags=True, marks=None, comb=True, fill=1.0):
-    """One frame.  blocks: slab -> top left corner of its aqua block (default: every block in its cell);
-    flags: set; marks: the cuts of y as (line, lift in px) (default: all down); comb: the sources of one line
-    are drawn; fill: how much of every share of y is summed."""
+    """Draw one frame.
+
+    blocks: slab -> top left corner of its aqua block.  By default every block is in its cell.
+    flags: the flags are set.
+    marks: the cuts of y as (line, lift in px).  By default all are down.
+    comb: the sources of one line are drawn.
+    fill: how much of every share of y is summed."""
     c = Canvas(H)
     U, T = d["U"], d["T"]
     c.text(M, 34, TITLE, "title", "semibold")

@@ -1,8 +1,9 @@
-"""The pass-aligned cut (ZMoeConfig.pass_cut, off by default; part of `fast`).
+"""Tests of ZMoeConfig.pass_cut, the pass-aligned cut.  The field is off by default and part of `fast`.
 
 With the direct plan, no more tiles than workgroups and a grid the rule does not align, every share is
 s = pcut ceil(T / (pcut g)) units on ceil(T / s) workgroups, in place of the equal-unit cut.  The chains and the
-partial sums per piece stay; which workgroup owns which units changes, and with it the last bits of y.
+partial sums per piece stay as they are.  The cut changes which workgroup owns which units, and with that the
+last bits of y.
 
     python -m pytest tests/kernel/test_pass_cut.py
 """

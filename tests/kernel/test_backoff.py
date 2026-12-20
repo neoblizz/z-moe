@@ -1,4 +1,4 @@
-"""ZMoeConfig.backoff (host code only, on by default): a random wait before a relaunch.
+"""Tests of ZMoeConfig.backoff, a random wait before a relaunch.  It is host code only and is on by default.
 
 After a flag-wait deadline ZMoe.finish() sleeps a random time below backoff_ms before the first relaunch of a
 call, and below twice that before the second.  The tests check the default and its validation, the bounds and the

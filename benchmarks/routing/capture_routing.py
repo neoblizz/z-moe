@@ -1,30 +1,32 @@
-"""Record the routing of an MoE model: the top-k expert ids of every token at every layer of Qwen3-30B-A3B while it
-reads long sessions of a coding assistant.
+"""This script records the routing of an MoE model, that is, the top-k expert ids of every token at every layer of
+Qwen3-30B-A3B while it reads long sessions of a coding assistant.
 
-What it does. For each of the first --sessions sessions of the dataset, the request with the longest input is
-rendered as ChatML with Qwen's tool-call convention (system prompt and tool definitions; text, thinking and tool
-calls of the assistant; tool results), tokenized with the model's tokenizer, cut to --max-tokens and run through the
-model in chunks of --chunk tokens with the key-value cache. That is a chunked prefill, and a token's routing does
-not depend on the chunking. A forward hook on every router module (Qwen3MoeTopKRouter, one per layer) stores the
-top-k expert ids of every token, most probable first. Every token has a role: 0 system prompt and tool definitions,
-1 user text, 2 tool result, 3 assistant. The routing at an assistant position is what a decode step sees for that
-token under teacher forcing with the output the dataset recorded, which another model wrote. After each session the
-model itself generates --gen tokens greedily; their routing is stored apart, as a free-running check.
+For each of the first --sessions sessions of the dataset, the script takes the request with the longest input and
+renders it as ChatML with Qwen's tool-call convention (system prompt and tool definitions, the assistant's text,
+thinking and tool calls, and the tool results). It tokenizes the result with the model's tokenizer, cuts it to
+--max-tokens and runs it through the model in chunks of --chunk tokens with the key-value cache. That is a chunked
+prefill, and a token's routing does not depend on the chunking. A forward hook on every router module
+(Qwen3MoeTopKRouter, one per layer) stores the top-k expert ids of every token, most probable first. Every token
+has a role: 0 system prompt and tool definitions, 1 user text, 2 tool result, 3 assistant. The routing at an
+assistant position is what a decode step sees for that token under teacher forcing with the output the dataset
+recorded, which another model wrote. After each session the model itself generates --gen tokens greedily, and
+their routing is stored apart as a free-running check.
 
-Output (.npz): ids [T, L, K] uint8, role [T] uint8, sess [T] uint16, gen_ids [G, L, K] uint8, gen_sess [G] uint16
-and meta, a JSON string: the model, E, K, H, I, L, the dataset's name and one record per session (the session id
-the dataset gives, token counts, the throughput of this run). The file holds expert ids: no text of the sessions
-and no token ids. routing_stats.py computes the statistics of this file and cuts the small trace that
-zmoe.workloads replays.
+The output is an .npz file with the arrays ids [T, L, K] uint8, role [T] uint8, sess [T] uint16, gen_ids [G, L, K]
+uint8 and gen_sess [G] uint16, and with meta, a JSON string. The string holds the model, E, K, H, I, L, the
+dataset's name and one record per session (the session id the dataset gives, token counts, the throughput of this
+run). The file holds expert ids and contains no text of the sessions and no token ids. routing_stats.py computes
+the statistics of this file and cuts the small trace that zmoe.workloads replays.
 
-Needs: the model Qwen/Qwen3-30B-A3B (Apache-2.0, 61 GB) from Hugging Face in a local directory; the file
-data/train.jsonl (189 MB) of the Hugging Face dataset semianalysisai/swebench-cc-traces-raw, which has no dataset
-card and so no stated license; torch, numpy and transformers (we used 5.27.1; the hook reads the third output of
-that version's router module); one GPU that holds the model in bf16 and the cache of one session (we used one
-MI355X). transformers imports a top-level package named kernels and a FlyDSL source checkout has one too, so run
-this script without FlyDSL on PYTHONPATH.
-Time: with the model on disk, 4 minutes to load it the first time and about 5 minutes for 10 sessions of 54,000 to
-87,000 tokens each (prefill at 4,900 to 7,800 tokens a second, generation at 6.5 to 10).
+The script needs the model Qwen/Qwen3-30B-A3B (Apache-2.0, 61 GB) from Hugging Face in a local directory and the
+file data/train.jsonl (189 MB) of the Hugging Face dataset semianalysisai/swebench-cc-traces-raw, which has no
+dataset card and so no stated license. It also needs torch, numpy and transformers, and one GPU that holds the
+model in bf16 and the cache of one session. We used one MI355X and transformers 5.27.1, and the hook reads the
+third output of that version's router module. transformers imports a top-level package named kernels and a FlyDSL
+source checkout has one too, so run this script without FlyDSL on PYTHONPATH.
+With the model on disk, the script takes 4 minutes to load it the first time. It then takes about 5 minutes for
+10 sessions of 54,000 to 87,000 tokens each. Prefill runs at 4,900 to 7,800 tokens a second, and generation at
+6.5 to 10.
 
     python benchmarks/routing/capture_routing.py --model models/qwen3-30b-a3b \
         --traces swebench_cc/data/train.jsonl --out routing_full.npz --sessions 10 --max-tokens 100000 --gen 256

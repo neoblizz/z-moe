@@ -1,37 +1,43 @@
-"""The cut of Z-MoE by work: pure integer arithmetic, shared by the plan kernel (kernel/plan_kernels.py emits the same
-expressions on DSL values) and the host mirror below, which the tests compare with the device.  No flydsl import.
+"""This module defines the cut of Z-MoE by work in pure integer arithmetic.
 
-Cost line.  A piece (u units of a tile with n real 16-row blocks) costs F(n) + u v(n) (F: the fixed part of a piece:
-its slab stores, the prologues of its down passes, the restart of its gate / up passes; v: one unit; both from a
-CostModel, see model()).  A whole tile is c(n) = F(n) + U v(n), expressed in integer cost blocks (a tile of one row
-block = QB blocks).  P = prefix sum of c over the tiles in sorter order, C = P[tiles].
+The arithmetic is shared by the plan kernel (kernel/plan_kernels.py emits the same expressions on DSL values) and the
+host mirror below, which the tests compare with the device.  The module does not import flydsl.
 
-Cut rule (closed form per rank w, one inequality):
+The cost line is defined as follows.  A piece (u units of a tile with n real 16-row blocks) costs F(n) + u v(n), where
+F is the fixed part of a piece (its slab stores, the prologues of its down passes, the restart of its gate / up passes)
+and v is one unit.  Both come from a CostModel (see model()).  A whole tile is c(n) = F(n) + U v(n), expressed in
+integer cost blocks (a tile of one row block = QB blocks).  P is the prefix sum of c over the tiles in sorter order,
+and C = P[tiles].
+
+The cut rule is a closed form per rank w with one inequality:
     x_w = w C / g                                  ideal cut on the cost line
     tile t = the tile with P[t] <= x_w < P[t+1],   d = x_w - P[t]
     d < SNAP(n_t)           -> cut at the start of tile t          (whole tiles on both sides)
     c_t - d <= SNAP(n_t)    -> cut at the end of tile t
     else                    -> cut inside the tile at unit floor(d U / c_t)   (a seam: one more piece)
-SNAP(n) = snap_f F(n) + snap_s C / g (in 1 / 1024, from the model): a cut inside a tile costs one more piece (F(n),
-plus one more writer for the reducers and more slab traffic for everybody, which grow with the share); moving the cut
-to the boundary moves at most SNAP of work to the neighbor.  Each cut is snapped on its own from its ideal position,
-so the error of a share is bounded by 2 SNAP and never accumulates.  SNAP is capped at a third of the share (no rank
-is emptied by two snaps).  Tiles that all cost the same are not snapped: the cut is then exactly the equal-unit cut
-w T // ge (the one the direct plan of the compute kernel uses, so both plans give the same bits).
+Here SNAP(n) = snap_f F(n) + snap_s C / g (in 1 / 1024, from the model).  A cut inside a tile costs one more piece
+(F(n), plus one more writer for the reducers and more slab traffic for everybody, which grow with the share), whereas
+moving the cut to the boundary moves at most SNAP of work to the neighbor.  Each cut is snapped on its own from its
+ideal position, so the error of a share is bounded by 2 SNAP and never accumulates.  SNAP is capped at a third of the
+share, so that no rank is emptied by two snaps.  Tiles that all cost the same are not snapped.  The cut is then exactly
+the equal-unit cut w T // ge, which is the one the direct plan of the compute kernel uses, so both plans give the same
+bits.
 
 All positions are kept as integers in units of 1 / ge cost block: x_w -> w C, P[t] -> P[t] ge.  The plan kernel
-evaluates the rule per TILE (which ranks have their ideal cut inside me: w in [ceil(P[t] ge / C), ceil(P[t+1] ge / C)))
-and scatters cut[w]; that is the inverse of the prefix sum without a table and without a search.
+evaluates the rule per TILE.  For tile t it takes the ranks that have their ideal cut inside the tile,
+w in [ceil(P[t] ge / C), ceil(P[t+1] ge / C)), and scatters cut[w].  That is the inverse of the prefix sum without a
+table and without a search.
 """
 
 QB = 32  # cost blocks of a whole tile with one real 16-row block
 
 
 class CostModel:
-    """What the cut needs to know about cost: f(n) = fixed part of a piece of a tile with n real 16-row blocks,
-    v(n) = one unit of it (any common scale: only ratios enter), and two thresholds in 1 / 1024:
-    snap_f (of f(n)) + snap_s (of the share C / ge) = how far a cut is moved to avoid a seam; flat = how much
-    costlier than the mean the costliest tile may be for whole-tile shares (count line, aligned grid rule)."""
+    """What the cut needs to know about cost.  f(n) is the fixed part of a piece of a tile with n real 16-row
+    blocks and v(n) is one unit of it, on any common scale because only ratios enter.  There are two thresholds
+    in 1 / 1024.  snap_f (of f(n)) + snap_s (of the share C / ge) is how far a cut is moved to avoid a seam,
+    and flat is how much costlier than the mean the costliest tile may be for whole-tile shares (count line,
+    aligned grid rule)."""
 
     def __init__(self, f, v, snap_f=1536, snap_s=0, flat=1434, name="", lock=None):
         self.f, self.v, self.snap_f, self.snap_s, self.flat, self.name = f, v, snap_f, snap_s, flat, name
@@ -46,15 +52,17 @@ class CostModel:
 
 
 def model(H, bpe, nm):  # noqa: ARG001
-    """The production model: the one fitted on DeepSeek-V3 with MXFP4 weights on the MI355X.
-    F = 10 + 30 n microseconds; v = 28 + 0.5 n^2 microseconds per unit in builds up to BM 64, 17.5 + 3.5 n + 0.25 n^2
-    at BM 128 and up (the per-unit cost belongs to the kernel build).  Only ratios enter, and both F and v scale with
-    H, so H and the bytes per weight element are not used.  What is fitted: the five coefficients, the snap distance
-    1.5 F and the count-line threshold 1.4.  Measured on the first system against a model made only of quantities of
-    the problem (model_physical): 2.2 to 3.5 % better on DeepSeek-V3 (a second measurement, on other trace windows:
-    2.6 to 3.2 %); on its TP8 shard (I = 256) the mean difference is within +-2.5 % with either sign (-0.8 / -2.5 %
-    in the first measurement, +1.1 / +0.1 % in the second) but single points move 16 to 27 % either way; +-1 % on
-    Qwen3-30B-A3B; halving or doubling one constant moves the mean by 6 % at most and single points by more."""
+    """The production model, fitted on DeepSeek-V3 with MXFP4 weights on the MI355X.
+    F is 10 + 30 n microseconds.  v is 28 + 0.5 n^2 microseconds per unit in builds up to BM 64 and
+    17.5 + 3.5 n + 0.25 n^2 at BM 128 and up (the per-unit cost belongs to the kernel build).  Only ratios enter, and
+    both F and v scale with H, so H and the bytes per weight element are not used.  The fitted values are the five
+    coefficients, the snap distance 1.5 F and the count-line threshold 1.4.  The model was measured on the first
+    system against a model made only of quantities of the problem (model_physical).  On DeepSeek-V3 it is 2.2 to
+    3.5 % better (2.6 to 3.2 % in a second measurement, on other trace windows).  On the DeepSeek-V3 TP8 shard
+    (I = 256) the mean difference is within +-2.5 % with either sign, but single points move 16 to 27 % either way.
+    The mean difference was -0.8 / -2.5 % in the first measurement and +1.1 / +0.1 % in the second.  On
+    Qwen3-30B-A3B the difference is +-1 %.  Halving or doubling one constant moves the mean by 6 % at most and
+    single points by more."""
     v = (lambda n: 112 + 2 * n * n) if nm < 8 else (lambda n: 70 + 14 * n + n * n)
     # lock: the balance window of the lock-step rule (lock_on only; nothing else reads it): LOCK_LO .. LOCK_HI below
     # BM 128, aim 1.00 from BM 128 on (LOCK_WIN8; the comment above LOCK_J has the reason)
@@ -66,12 +74,12 @@ def model_fit37(nm):
 
 
 def model_physical(H, bpe):
-    """A model from quantities of the problem and one constant only; NOT used in production.  Per
-    unit of 64 neurons the kernel streams 192 H weights (64 gate and 64 up rows of H, 64 columns of the H down rows) of
-    bpe bytes each (MXFP4: 1/2 + 1/32; bf16: 2) and does 192 H multiply-adds per real row, 16 n rows; a piece stores
-    16 n rows of H fp32 partials to its slab, which a reducer loads again:
+    """A model from quantities of the problem and one constant only.  It is NOT used in production.  Per unit of 64
+    neurons the kernel streams 192 H weights (64 gate and 64 up rows of H, 64 columns of the H down rows) of bpe bytes
+    each (MXFP4: 1/2 + 1/32; bf16: 2) and does 192 H multiply-adds per real row, 16 n rows.  A piece stores 16 n rows
+    of H fp32 partials to its slab, which a reducer loads again:
         v(n) = 192 H (bpe + 16 n MA)          f(n) = 2 x 64 n H   (bytes)
-    MA is the model's constant: the bytes it charges for one multiply-add (`ma` below is 16 MA)."""
+    MA is the model's constant, the bytes it charges for one multiply-add (`ma` below is 16 MA)."""
     ma = 0.11651282051282051
     return CostModel(lambda n: 128.0 * n * H, lambda n: 192.0 * H * (bpe + ma * n), name="physical")
 
@@ -88,9 +96,9 @@ def snap_k(n, U, m):
 
 
 def workers(g, C, cmax, U, mx=max, mn=min, k=int):
-    """Ranks that get work: the share C / ge is at least one unit of the most expensive tile, so two neighboring
-    cuts inside one tile are at least one unit apart (equal tiles: min(g, units)).  (mx, mn, k, sel: the DSL's
-    max / min / constant / select when traced for the device.)"""
+    """The number of ranks that get work.  The share C / ge is then at least one unit of the most expensive
+    tile, so two neighboring cuts inside one tile are at least one unit apart.  With equal tiles the result is
+    min(g, units).  (mx, mn, k, sel: the DSL's max / min / constant / select when traced for the device.)"""
     return mx(k(1), mn(g, (C * U) // mx(cmax, k(1))))
 
 
@@ -106,18 +114,18 @@ def cut_in_tile(D, c, ge, U, th, sel=lambda c, a, b: a if c else b, k=int):
 
 def flat_rule(nt, U, g, C, cmax, flat, mx=max, mn=min, k=int):
     """The count line (every tile the same length) hands out whole tiles with no seam when the tiles are a multiple
-    of the ranks.  It is kept while the costliest tile is within flat / 1024 of the mean tile: cutting by work there
-    puts a seam into nearly every rank, which costs every share about 7 % (slab traffic), F and a reducer round
-    (measured: +9 % at one tile per rank)."""
+    of the ranks.  It is kept while the costliest tile is within flat / 1024 of the mean tile, because cutting by
+    work there puts a seam into nearly every rank, which costs every share about 7 % (slab traffic), F and a reducer
+    round.  At one tile per rank we measured +9 %."""
     gf = mx(k(1), mn(g, nt * U))
     return (nt % gf == k(0)) & near_equal(nt, C, cmax, flat, k)
 
 
 def near_equal(nt, C, cmax, flat, k=int):
     """The costliest tile is within flat / 1024 of the mean tile.  Only then may the grid rule (fewer workgroups, each
-    a power-of-two slice of ONE tile: docs/02-the-idea.md) replace the cut by work: with unequal tiles it leaves the
-    heavy ones to single workgroups (measured: M 1024 real prefill routing at BM 128, 2018 microseconds against
-    1409)."""
+    a power-of-two slice of ONE tile, see docs/02-the-idea.md) replace the cut by work, because with unequal tiles it
+    leaves the heavy ones to single workgroups.  With M 1024 real prefill routing at BM 128 we measured 2018
+    microseconds against 1409."""
     return nt * cmax * k(1024) <= C * k(flat)
 
 
@@ -171,8 +179,9 @@ def cut_table(nme, U, g, m):
 
 
 def check_table(nme, U, ge, cut, tw):
-    """Properties the kernel relies on: the cuts are monotone and cover every unit once; tile t is written by exactly
-    the ranks tw[t] = (wf, nw), each of them with at least one unit of it (the reducer reads slab tile + w for all)."""
+    """Checks the properties the kernel relies on.  The cuts are monotone and cover every unit once, and tile t is
+    written by exactly the ranks tw[t] = (wf, nw), each of them with at least one unit of it (the reducer reads slab
+    tile + w for all)."""
     nt = len(nme)
     assert cut[0] == 0 and cut[ge] == nt * U and all(cut[w] <= cut[w + 1] for w in range(ge))
     own = [[] for _ in range(nt)]
@@ -251,8 +260,8 @@ def lock_expert(cnt, cb, nm, sel=lambda c, a, b: a if c else b, k=int):
 
 
 def lock_target(C0, j, g, cb, nm, sel=lambda c, a, b: a if c else b, k=int):
-    """Target (j / 20) C0 / g -> (ok, Hn, Hd): the piece height is Hn / Hd 16-row blocks (1 <= Hn / Hd <= nm when
-    ok); ok: the target is neither below one block nor above a full tile.  nm >= 2."""
+    """Target (j / 20) C0 / g -> (ok, Hn, Hd).  The piece height is Hn / Hd 16-row blocks (1 <= Hn / Hd <= nm
+    when ok), and ok says that the target is neither below one block nor above a full tile.  It needs nm >= 2."""
     Tn, Td = C0 * k(j), k(20) * g
     ok = (k(cb[1]) * Td <= Tn) & (Tn <= k(cb[nm]) * Td)
     ns, cn, D = k(1), k(cb[1]), k(cb[2] - cb[1])
@@ -264,8 +273,9 @@ def lock_target(C0, j, g, cb, nm, sel=lambda c, a, b: a if c else b, k=int):
 
 
 def lock_k(cnt, tiles, ok, Hn, Hd, sel=lambda c, a, b: a if c else b, mx=max, k=int):
-    """Pieces of an expert with cnt rows and `tiles` production tiles: round(cnt Hd / (16 Hn)), exactly (32-bit:
-    lock_fits); 0: cold (fewer than two pieces, or no lock)."""
+    """The number of pieces of an expert with cnt rows and `tiles` production tiles, which is
+    round(cnt Hd / (16 Hn)) computed exactly (in 32-bit arithmetic, see lock_fits).  0 means cold (fewer than
+    two pieces, or no lock)."""
     a = cnt // k(16)
     b = cnt - a * k(16)
     k0 = (a * Hd + (b * Hd + k(8) * Hn) // k(16)) // mx(Hn, k(1))
@@ -291,8 +301,9 @@ def lock_window(m):
 
 def lock_pick(cands, g, sel=lambda c, a, b: a if c else b, k=int, wide=int, win=(LOCK_LO, LOCK_AIM, LOCK_HI)):
     """cands: per target (ok, Kh, hot cost, cold cost) -> the index of the target whose rho is nearest to the aim
-    inside the window (the first of equals), -1: none.  Exact: rho = 50 CC Kh / (HC (g - Kh)) in 1 / 50 is compared
-    as a fraction (wide: 64-bit integers on the device).  win = (lo, aim, hi) in 1 / 50."""
+    inside the window (the first of equals), -1: none.  The comparison is exact because
+    rho = 50 CC Kh / (HC (g - Kh)) in 1 / 50 is compared as a fraction (wide: 64-bit integers on the device).
+    win = (lo, aim, hi) in 1 / 50."""
     best, nb_, db_ = k(-1), wide(0), wide(1)
     for i, (ok, Kh, HC, CC) in enumerate(cands):
         N = wide(50) * wide(CC) * wide(Kh)
@@ -318,7 +329,7 @@ def lock_piece(r, q, m, k=int, sel=lambda c, a, b: a if c else b, mx=max):
 
 def lock_fits(M, g, cb, nm, n_tiles):
     """The 32-bit arithmetic of lock_k and the 64-bit arithmetic of lock_pick hold for calls of M tokens on a grid of
-    g (a closed form of the call's size: the host op switches the rule off for a call that fails it)."""
+    g.  This is a closed form of the call's size, and the host op switches the rule off for a call that fails it."""
     dmax = max(cb[n + 1] - cb[n] for n in range(1, nm)) if nm >= 2 else 0
     c_ub = n_tiles * cb[nm]
     return (nm >= 2 and dmax > 0 and all(cb[n + 1] > cb[n] for n in range(1, nm)) and (M // 16 + 2 + nm) * dmax * 20 * g < 2**31 and 24 * c_ub < 2**31
@@ -409,7 +420,7 @@ def lock_sorted(ids, w_bits, cnt_mask, nm, kf, M, K):
     """Host mirror of the lock sorter's output.  ids[t][s]: expert of route (t, s) (a route whose expert is not
     enabled, cnt_mask[e] == 0, or out of range has no row); w_bits[t][s]: its weight (any value type).
     -> (sorted_ids, sorted_w, sorted_e (expert of every tile), pos {(t, s): sorted position}).  The rows of an
-    expert are in token order; padding rows carry (K << 24) | M and weight 0."""
+    expert are in token order, and padding rows carry (K << 24) | M and weight 0."""
     E, bm = len(cnt_mask), 16 * nm
     rows = [[] for _ in range(E)]
     for t in range(M):
@@ -453,15 +464,16 @@ HOT_AUTO = 1 << 30  # bit of the plan kernel's grid argument: the compute launch
 
 
 def hot_ok(nm, U, m):
-    """A build can take hot_even: its tiles are of near-equal cost whatever their real blocks are, so the grid rule's
-    condition `near` (near_equal) holds in every call and the plan kernel decides `aligned` from the tile count alone."""
+    """A build can take hot_even when its tiles are of near-equal cost whatever their real blocks are.  The grid
+    rule's condition `near` (near_equal) then holds in every call, and the plan kernel decides `aligned` from the
+    tile count alone."""
     c = [cost_blocks(n, U, m) for n in range(1, nm + 1)]
     return nm >= 2 and max(c) * 1024 <= min(c) * m.flat
 
 
 def hot_shift(BM):
-    """S of the division by multiply and shift, r // k = (r inv) >> S with inv = hot_inv(k, S): exact, and r inv below
-    2^31, for every 1 <= k <= HOT_KMAX and 0 <= r <= k BM (a test checks every such pair)."""
+    """S of the division by multiply and shift, r // k = (r inv) >> S with inv = hot_inv(k, S).  The division is
+    exact and r inv is below 2^31, for every 1 <= k <= HOT_KMAX and 0 <= r <= k BM (a test checks every such pair)."""
     return 30 - (BM.bit_length() - 1)
 
 
@@ -476,7 +488,8 @@ def hot_div(r, k, inv, S, kc=int):
 
 
 def hot_quot(c, k, BM, sel=lambda c, a, b: a if c else b, kc=int):
-    """c // k for 0 <= c <= k BM (BM a power of two), without a division: the bits of the quotient from the top."""
+    """c // k for 0 <= c <= k BM (BM a power of two), without a division.
+    The bits of the quotient are found from the top."""
     q, b = kc(0), BM
     while b:
         q = sel((q + kc(b)) * k <= c, q + kc(b), q)
@@ -485,9 +498,10 @@ def hot_quot(c, k, BM, sel=lambda c, a, b: a if c else b, kc=int):
 
 
 def hot_aligned(nt, g, auto, U, cus, seam, sel=lambda c, a, b: a if c else b, k=int):
-    """The compute kernel's grid rule for a sorter plan of nt tiles of near-equal cost (kernel/compute.py: `al`; host
-    mirror: grid_slices): the launch takes the aligned grid.  The kernel's own expressions, its division g // nt
-    written as compares (kf >= 2^j: nt 2^j <= g; kf == 3: 3 nt <= g < 4 nt)."""
+    """The compute kernel's grid rule for a sorter plan of nt tiles of near-equal cost (`al` in kernel/compute.py,
+    host mirror grid_slices).  It says whether the launch takes the aligned grid.
+    These are the kernel's own expressions, with its division g // nt written as compares
+    (kf >= 2^j: nt 2^j <= g; kf == 3: 3 nt <= g < 4 nt)."""
     kq = k(1)
     for j in range(1, U.bit_length()):
         kq = sel(nt * k(1 << j) <= g, k(1 << j), kq)
@@ -521,7 +535,7 @@ def hot_sorted(ids, w_bits, cnt_mask, BM, M, K, on=True):
     """Host mirror of the one-launch plan's buffers in a hot_even build (on: the call lays hot experts evenly; else the
     sorter's layout).  ids[t][s]: expert of route (t, s) (not enabled, cnt_mask[e] == 0, or out of range: no row);
     w_bits[t][s] its weight -> (sorted_ids, sorted_w, sorted_e, pos {(t, s): sorted position}, real 16-row blocks of
-    every tile).  The rows of a tile are in token order; padding rows carry (K << 24) | M and weight 0."""
+    every tile).  The rows of a tile are in token order, and padding rows carry (K << 24) | M and weight 0."""
     E = len(cnt_mask)
     rows = [[] for _ in range(E)]
     for t in range(M):

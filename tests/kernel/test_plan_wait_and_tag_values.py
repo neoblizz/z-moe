@@ -1,6 +1,6 @@
-"""The plan's flag wait, combinations of features, and the tagged kernel behind TAG_VALUES.
+"""Tests of the flag wait of the plan, of combinations of features, and of the tagged kernel behind TAG_VALUES.
 
-  1. The one-launch plan has one deadline verdict per workgroup: late wavefronts follow lane 0.
+  1. The one-launch plan has one deadline verdict per workgroup, that is, late wavefronts follow lane 0.
   2. Combinations of features that no other file builds together give the bits of the default build.
   3. ZMoeConfig(**TAG_VALUES) is the kernel of the first tag (zmoe-final) byte for byte, whatever the defaults are,
      and the defaults are the set that was measured.

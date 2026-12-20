@@ -1,4 +1,4 @@
-"""plan_one and lock_on in one configuration.
+"""Tests of plan_one and lock_on in one configuration.
 
 A build with row pieces (tile heights of 32 rows and up) plans in one launch with the lock rule inside.  Its
 buffers are those of the lock sorter and the lock tail, word for word, so y has the bits of the build with

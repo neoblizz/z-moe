@@ -1,10 +1,11 @@
-"""Any grid size g, the reduction without atomics, repeatable results, no atomic instruction in the ISA.
+"""Tests of the kernel at any grid size g.  They cover the reduction without atomics and the repeatability of the
+results, and they check that the ISA has no atomic instruction.
 
 Every configuration (shape, tile height, routing, M, g) is launched ZMOE_REPS times (default 20), alternating two
 inputs A and B of the same M on the same op.  A stale slab line, a stale flag or a reducer that ran before a writer
 had finished then shows as a wrong or changing result:
   - the output is filled with NaN first, so every element must be written by the kernel,
-  - the first output of A and of B is compared with the fp64 reference (tolerance: test_bf16_basics.py),
+  - the first output of A and of B is compared with the fp64 reference (with the tolerance of test_bf16_basics.py),
   - every later output must equal the first one of the same input bit for bit,
   - the status word must stay 0.
 ZMOE_DSV3_BM="16,32" picks the tile heights of the DeepSeek-V3 cases.

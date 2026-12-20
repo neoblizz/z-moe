@@ -1,25 +1,26 @@
 #!/usr/bin/env python3
-"""The driver of a counter run: a few full calls of one or more kernels at named points.
+"""This script is the driver of a counter run and makes a few full calls of one or more kernels at named points.
 
-What it does. For every run of --runs, in order: one kernel on the input of one point (weight set 0, seed 0),
---calls full calls with a wait for the device after each. The first call compiles. It prints one `RUN {json}` line
-per run: the clock readings (CLOCK_BOOTTIME, in ns) before and after every call, by which parse.py attributes each
-dispatch of the counter file to its call; the rows per expert of the input; for Z-MoE the build and the pieces of
-the plan; for the baseline its configuration and grids. need.py computes from these what the call needs.
+For every run of --runs, in order, the script makes --calls full calls of one kernel on the input of one point
+(weight set 0, seed 0) and waits for the device after each call. The first call of a run compiles. The script
+prints one `RUN {json}` line per run. The line holds the rows per expert of the input and the clock readings
+(CLOCK_BOOTTIME, in ns) before and after every call, by which parse.py attributes each dispatch of the counter
+file to its call. For Z-MoE it also holds the build and the pieces of the plan, and for the baseline its
+configuration and grids. need.py computes from these what the call needs.
 
-A run is <kernel>@<point>. The kernel is `default`, `fast`, or a configuration of the baseline as baseline.py
-spells it (use the B spelling, e.g. B16/tn=64/kw=4/tk2=128: need.py reads the tile sizes from it). The points are
-those of points.py.
+A run is written as <kernel>@<point>. The kernel is `default`, `fast`, or a configuration of the baseline as
+baseline.py spells it. Use the B spelling, e.g. B16/tn=64/kw=4/tk2=128, because need.py reads the tile sizes from
+it. The points are those of points.py.
 
-Run it under pmc.sh, once per counter set, at most four counters each:
+Run it under pmc.sh once per counter set, with at most four counters in a set:
 
     benchmarks/bytes/pmc.sh out/z_r TCC_EA0_RDREQ_sum,TCC_EA0_RDREQ_32B_sum,TCC_EA0_RDREQ_64B_sum,TCC_EA0_RDREQ_128B_sum -- \\
         python benchmarks/bytes/drv.py --runs default@m64dec,default@showcase --trace routing_trace.npz
 
 It also serves as the driver of a thread trace (trace/capture.sh).
 
-Needs one MI355X with about 35 GB free, FlyDSL, and the routing trace for points with replayed routing.
-Time: 12 to 34 s a point when the kernels are in FlyDSL's cache.
+The script needs one MI355X with about 35 GB free, FlyDSL, and the routing trace for points with replayed routing.
+It takes 12 to 34 s a point when the kernels are in FlyDSL's cache.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ def now():
 
 
 class ZArm:
-    """Z-MoE: the op of the tree, default or fast."""
+    """Z-MoE as the tree's op, default or fast."""
 
     side = "z"
 

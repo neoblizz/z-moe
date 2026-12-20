@@ -1,4 +1,5 @@
-"""The static checks on made-up listings, and the guard on a stand-in for the kernel module.  CPU only: no FlyDSL."""
+"""Tests of the static checks on made-up listings and of the guard on a stand-in for the kernel module.  They run on
+the CPU only and need no FlyDSL."""
 import os
 import subprocess
 import sys
@@ -75,7 +76,8 @@ def test_command_line_exit_status(tmp_path, module, text, status):
 
 
 class _Cfg:
-    """Stands in for ZMoeConfig: the guard reads repr() and w_dtype."""
+    """Stands in for ZMoeConfig.  The guard reads repr() and w_dtype
+    of a configuration."""
 
     def __init__(self, name, w_dtype="fp4"):
         self.name, self.w_dtype = name, w_dtype
@@ -85,8 +87,8 @@ class _Cfg:
 
 
 def _kernel(listings):
-    """Stands in for zmoe.kernel.zmoe.  compile_only writes the listings of a build as FlyDSL does: into
-    FLYDSL_DUMP_DIR/<kernel>/15_final_isa.s, and only while FLYDSL_DEBUG_DUMP_ASM is 1."""
+    """Stands in for zmoe.kernel.zmoe.  compile_only writes the listings of a build as FlyDSL does,
+    that is, into FLYDSL_DUMP_DIR/<kernel>/15_final_isa.s and only while FLYDSL_DEBUG_DUMP_ASM is 1."""
     mod = types.SimpleNamespace(__name__="stand_in", launches=[], dumps=[])
 
     def compile_only(cfg):

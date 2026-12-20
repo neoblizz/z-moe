@@ -1,6 +1,7 @@
-"""A small drawing engine: rectangles, rules and text on the pixel grid, frames with durations, GIF and PNG.
+"""This module is a small drawing engine.  It draws rectangles, rules and text on the pixel grid, collects
+frames with their durations and writes GIF and PNG files.
 
-Coordinates are px at the shown width; every edge is rounded to the canvas grid, so text is the only
+Coordinates are in px at the shown width.  Every edge is rounded to the canvas grid, so text is the only
 anti-aliased thing and a frame holds nothing but the palette of style.py.
 
     python3 docs/anim/engine.py /tmp/test.png      # draws one test frame
@@ -37,7 +38,8 @@ def font(face, size):
 
 
 def ease(t):
-    """The one easing curve, cubic-bezier(0.4, 0, 0.2, 1): progress 0..1 to position 0..1."""
+    """The one easing curve, cubic-bezier(0.4, 0, 0.2, 1).
+    It maps progress 0..1 to position 0..1."""
     x1, y1, x2, y2 = style.EASE
     if t <= 0.0 or t >= 1.0:
         return min(1.0, max(0.0, t))
@@ -57,7 +59,8 @@ def lerp(a, b, t):
 
 
 class Canvas:
-    """One frame.  Width and height in shown px; the panel edge is drawn at once."""
+    """One frame, with its width and height in shown px.
+    The panel edge is drawn at once."""
 
     def __init__(self, height, width=style.WIDTH):
         self.w, self.h = width, height
@@ -69,7 +72,7 @@ class Canvas:
         self.d.rectangle([e, e, px(width) - 1 - e, px(height) - 1 - e], fill=rgb("surface"))
 
     def rect(self, x, y, w, h, role):
-        """A filled rectangle; x, y is its top left corner."""
+        """Fill a rectangle whose top left corner is x, y."""
         x0, y0, x1, y1 = px(x), px(y), px(x + w), px(y + h)
         if x1 > x0 and y1 > y0:
             self.d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=rgb(role))
@@ -88,7 +91,7 @@ class Canvas:
         self.vrule(x + w - weight, y, h, role, weight)
 
     def dashed(self, x, y, w, h, role="rule", weight=style.RULE):
-        """A dashed outline inside the rectangle: an empty cell, which is how idle is drawn."""
+        """A dashed outline inside the rectangle.  This empty cell is how idle is drawn."""
         on, off = style.DASH
         for a in range(0, int(w), on + off):
             n = min(on, w - a)
@@ -100,7 +103,9 @@ class Canvas:
             self.vrule(x + w - weight, y + a, n, role, weight)
 
     def text(self, x, y, s, size="label", face="regular", role="ink", anchor="ls"):
-        """Text with tabular figures.  anchor: l, m or r, then s (baseline), m (middle) or a (top)."""
+        """Draw text with tabular figures.
+
+        anchor: l, m or r, then s (baseline), m (middle) or a (top)."""
         self.d.text((px(x), px(y)), s, font=font(face, size), fill=rgb(role), anchor=anchor, features=["tnum"])
 
     def text_width(self, s, size="label", face="regular"):
@@ -108,7 +113,8 @@ class Canvas:
 
 
 def palette(names=False):
-    """The fixed palette of a file: the roles, then the steps between a text color and its ground."""
+    """The fixed palette of a file.
+    It holds the roles and then the steps between a text color and its ground."""
     cols = {rgb(r): r for r in style.ROLES}
     for fg, bg, n in style.TEXT_ON:
         a, b = rgb(fg), rgb(bg)
@@ -166,7 +172,8 @@ class Timeline:
         return sorted(set([0] + mids + [len(self.frames) - 1]))
 
     def save_sheet(self, path, every=4, width=480, cols=3):
-        """A contact sheet for review: every fourth frame, numbered, in a grid."""
+        """A contact sheet for review.
+        It shows every fourth frame, numbered, in a grid."""
         pick = sorted(set(list(range(0, len(self.frames), every)) + [len(self.frames) - 1]))
         w0, h0 = self.frames[0][0].size
         h = width * h0 // w0
@@ -183,7 +190,8 @@ class Timeline:
 
 
 def _publish(self, name, review=None):
-    """Write ../fig/<name>.gif and <name>.png (frame 0); with a review directory, a sheet and key frames."""
+    """Write ../fig/<name>.gif and <name>.png (frame 0).  With a review directory, also write a sheet
+    and key frames."""
     fig = os.path.join(style.HERE, "..", "fig")
     os.makedirs(fig, exist_ok=True)
     gif = os.path.normpath(os.path.join(fig, name + ".gif"))

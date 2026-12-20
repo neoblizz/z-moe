@@ -1,10 +1,12 @@
-"""The baseline: FlyDSL's two-stage MoE kernel `moe_2stage_a16wmix`, at its best configuration for a token count.
+"""This module provides the baseline, which is FlyDSL's two-stage MoE kernel `moe_2stage_a16wmix` at its best
+configuration for a token count.
 
-A call of the baseline is three launches or more: FlyDSL's sorter, gemm1 (gate and up projection with the
-activation) and gemm2 (down projection, combined into y with atomic adds). Its speed depends on compile-time
-choices, so a fair comparison tries several and takes the fastest. `CANDIDATES` holds, per token count, the
-configurations that a search over those choices found fastest on the DeepSeek-V3 layer with MXFP4 weights. A timing
-run holds every candidate of the point and names the fastest one as the baseline (benchmarks/held.py --baseline).
+A call of the baseline is three launches or more. These are FlyDSL's sorter, gemm1 (gate and up projection with
+the activation) and gemm2 (down projection, combined into y with atomic adds). The speed of the baseline depends on
+compile-time choices, so a fair comparison tries several and takes the fastest. `CANDIDATES` holds, per token
+count, the configurations that a search over those choices found fastest on the DeepSeek-V3 layer with MXFP4
+weights. A timing run with benchmarks/held.py --baseline holds every candidate of the point and names the fastest
+one as the baseline.
 
 A configuration is a string:
 
@@ -14,10 +16,10 @@ A configuration is a string:
                 bnt1 (weight loads cached 0 or non-temporal 2), xcd1, wpe1
         gemm2:  tn2 (tile along H), tk2 (step along I), bnt2, xcd2, wpe2, persist
 
-The two spellings of one configuration build the same kernels: `b32` and `B32` are the same baseline.
+The two spellings of one configuration build the same kernels. For example, `b32` and `B32` are the same baseline.
 
-Needs FlyDSL as a source checkout: the host wrapper is tests/kernels/moe_a16wmix_host.py of that checkout, loaded
-by its path.
+The module needs FlyDSL as a source checkout, because the host wrapper is tests/kernels/moe_a16wmix_host.py of that
+checkout and is loaded by its path.
 """
 
 from __future__ import annotations
@@ -103,9 +105,9 @@ def sort_buffers(M, K, E, BM, H):
 class Baseline:
     """One configuration of the baseline on rotating weight sets.
 
-    sets: [(weights, (w1, s1, w2, s2)), ...] as benchmarks/held.py makes them. arena: the `Arena` of held.py; with
+    sets: [(weights, (w1, s1, w2, s2)), ...] as benchmarks/held.py makes them. arena: the `Arena` of held.py. With
     it the work buffers and y are views of that arena, where the timing keeps those of every kernel.
-    prep(M) once per point; call(inp, ws) is one full call on weight set ws and does not wait for the device.
+    Call prep(M) once per point. call(inp, ws) is one full call on weight set ws and does not wait for the device.
     """
 
     side = "b"
@@ -168,7 +170,7 @@ class Baseline:
         torch.cuda.synchronize()
 
     def take(self, draw):
-        """The baseline keeps buffers of its own: nothing to take over (see `held.Arm.take`)."""
+        """The baseline keeps buffers of its own, so there is nothing to take over (see `held.Arm.take`)."""
 
     def bad(self):
         return False

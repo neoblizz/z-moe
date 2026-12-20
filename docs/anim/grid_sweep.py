@@ -1,10 +1,11 @@
-"""grid-sweep.png: call time against the number of workgroups launched, one small panel per workload point.
+"""This script draws grid-sweep.png, which shows call time against the number of workgroups launched, with one
+small panel per workload point.
 
     PYTHONPATH=. python3 docs/anim/grid_sweep.py [--review DIR]
 
-Every number in the frame comes from results/grid_sweep.csv, system B; check() recomputes them and stops on a
-difference.  The three rows of kind forced_one_workgroup_per_tile are another run with a grid per draw and are
-not drawn.
+Every number in the frame comes from the rows of system B in results/grid_sweep.csv, and check() recomputes
+them and stops on a difference.  The three rows of kind forced_one_workgroup_per_tile are another run with a
+grid per draw and are not drawn.
 """
 
 import csv
@@ -41,7 +42,7 @@ def point_name(p):
 
 
 def data():
-    """Per point: (grid, time over the time at the kernel's own grid, is a grid of the baseline), and the
+    """Per point, (grid, time over the time at the kernel's own grid, is a grid of the baseline) and the
     baseline's time on the same scale."""
     points, at = [], {}
     for r in csv.DictReader(open(CSV)):
@@ -73,8 +74,8 @@ def numbers(s):
 
 
 def check(d):
-    """Recompute from the file's times what the frame shows; a time has one decimal, so a ratio of two may
-    differ from the file's by their rounding.  Returns the numbers a frame may hold."""
+    """Recompute from the file's times what the frame shows.  A time has one decimal, so a ratio of two
+    may differ from the file's by their rounding.  Returns the numbers a frame may hold."""
     raw = [r for r in csv.DictReader(open(CSV)) if r["system"] == SYSTEM and r["grid_kind"] != LEFT_OUT]
     assert len({r["point"] for r in raw}) == len(d["points"]) == 8
     allowed = {float(v) for v in X_TICKS + Y_TICKS} | {float(d["own"])}
@@ -191,8 +192,8 @@ def draw(d):
 
 
 def publish(c, name, review=None, level=9):
-    """Write ../fig/<name>.png in the palette of style.py, deflated at the given level; with a review
-    directory, a copy there."""
+    """Write ../fig/<name>.png in the palette of style.py, deflated at the given level.  With a
+    review directory, also write a copy there."""
     path = os.path.normpath(os.path.join(style.HERE, "..", "fig", name + ".png"))
     im = quantize(c.im).convert("RGB")
     im.save(path, compress_level=level)

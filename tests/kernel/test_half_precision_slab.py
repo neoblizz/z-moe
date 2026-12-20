@@ -1,8 +1,8 @@
-"""Half-size partial outputs (ZMoeConfig.slab_q15; off by default, part of `fast`).
+"""Tests of ZMoeConfig.slab_q15, the half-size partial outputs.  The field is off by default and part of `fast`.
 
 The epilogue rounds the fp32 accumulators of two adjacent 16-column blocks to 8 half-precision values in one 16 B
-store; a reducer lane widens one 16 B load for two output quads and sums in fp32.  A call in which a sum is not
-finite is computed again with fp32 partial outputs (ZMoe.finish).
+store, and a reducer lane widens one 16 B load for two output quads and sums in fp32.  A call in which a sum is
+not finite is computed again with fp32 partial outputs (ZMoe.finish).
 
     python -m pytest tests/kernel/test_half_precision_slab.py
 """

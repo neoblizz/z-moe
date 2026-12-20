@@ -1,8 +1,9 @@
-"""reading.gif: how a row of the results becomes a dot, a tie or the letters n.c.  System A, default build.
+"""This script draws reading.gif, which shows how a row of the results for the default build on system A
+becomes a dot, a tie or the letters n.c.
 
     PYTHONPATH=. python3 docs/anim/reading.py [--review DIR]
 
-The axis, the rows and the marks are those of results.py; the data is results/table_of_record.csv.
+The axis, the rows and the marks are those of results.py, and the data is results/table_of_record.csv.
 check() recomputes every number a frame carries and stops the script on a difference.
 """
 
@@ -85,10 +86,15 @@ SHRINK, OPEN = 8, 4  # frames
 
 
 def frame(d, ys, bottom, caption, groups=(), bars=None, dot=False, division=False, band=0.0, itself=False):
-    """One frame.  groups: the groups whose rows are drawn, a row without a ratio with the letters n.c. at
-    its right end; bars: how far the two bars of 4,096 balanced tokens are on their way into its dot (0: at
-    rest, with their times); dot: that point's dot; division: the division beside it; band: half the band's
-    width; itself: the default against itself."""
+    """Draw one frame.
+
+    groups: the groups whose rows are drawn.  A row without a ratio has the letters n.c. at its right end.
+    bars: how far the two bars of 4,096 balanced tokens are on their way into the dot of that point.  At 0
+    they are at rest, with their times.
+    dot: the dot of that point.
+    division: the division beside the dot.
+    band: half the band's width.
+    itself: the default against itself."""
     c = R.Checked(bottom + 24 + 30 + 44)
     c.text(M, 34, TITLE, "title", "semibold")
     R.chart(c, d, ys, TOP, bottom, band=band, groups=set(groups) | {OWN_GROUP})

@@ -2,7 +2,7 @@
 
 A byte that a launch reads before anything wrote it then gives a wrong or changing result every time, where an
 unfilled buffer would give it now and then.  conftest.py installs a pattern for a whole session when ZMOE_POISON
-is set; test_poison_and_ties.py uses the context manager.
+is set, and test_poison_and_ties.py uses the context manager.
 """
 import contextlib
 

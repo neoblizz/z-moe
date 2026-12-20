@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Balance: the busy time of every workgroup of one call, from stamps the kernel takes itself.
+"""This script measures the busy time of every workgroup of one call from stamps that the kernel takes itself.
 
-What it shows. Whether the workgroups of a call finish their work at the same time. The op picks the tile height
-of the point; the measured kernel is the same source built with `ktime=True`: five clock reads per workgroup (the
-100 MHz reference clock, 10 ns a tick), which this script reads as one time axis for all workgroups.
+The script shows whether the workgroups of a call finish their work at the same time. The op picks the tile height
+of the point, and the measured kernel is the same source built with `ktime=True`, which takes five clock reads per
+workgroup (the 100 MHz reference clock, 10 ns a tick). The script reads them as one time axis for all workgroups.
 The plan is made once, then the compute kernel is launched back to back and one launch in --every is decoded.
 
     busy   start -> end of work    (kernel entry to the last work instruction, just before the workgroup's flag store)
@@ -11,18 +11,18 @@ The plan is made once, then the compute kernel is launched back to back and one 
     red    end of the flag wait -> end    (this workgroup's share of the reduction into y)
     span   first start -> last end of the launch; compute-unit time = grid x span
 
-It prints, per grid, statistics over all workgroups that work: their busy time (median, max - min over the median,
-max over mean, coefficient of variation) and the shares of compute-unit time that are work, flag wait and
-reduction. Grid `auto` is what the op launches: 256 workgroups, of which the kernel's rule picks how many work.
-Grid 256 is the caller's grid of 256.
+For each grid the script prints statistics of the busy time over all workgroups that work (median, max - min over
+the median, max over mean, coefficient of variation) and the shares of compute-unit time that are work, flag wait
+and reduction. Grid `auto` is what the op launches, that is, 256 workgroups of which the kernel's rule picks how
+many work. Grid 256 is the caller's grid of 256.
 
 It writes <out>.json (everything) and <out>_g<grid>_workgroups.csv (the launch of median span, one row per
 workgroup).
 
-Needs: one MI355X with about 35 GB free, FlyDSL, the routing trace for points with replayed routing. The stamped
-build is a build of its own: the guard of `zmoe.backend` reads its listing before the first launch, as for every
-build.
-Time: about 2 minutes a point with two grids.
+The script needs one MI355X with about 35 GB free, FlyDSL, and the routing trace for points with replayed routing.
+The stamped build is a build of its own, so the guard of `zmoe.backend` reads its listing before the first launch,
+as for every build.
+A run takes about 2 minutes a point with two grids.
 
     python benchmarks/balance.py --point showcase --out out/balance_showcase
 """

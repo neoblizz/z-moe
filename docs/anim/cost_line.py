@@ -1,8 +1,9 @@
-"""cost-line.png: six unequal tiles on the cost line, the ideal cuts, the cuts taken and the one that snaps.
+"""This script draws cost-line.png, which shows six unequal tiles on the cost line, the ideal cuts, the cuts
+taken and the cut that snaps.
 
     PYTHONPATH=. python3 docs/anim/cost_line.py [--review DIR]
 
-Every number in the figure comes from data(), which asks the planner; check() recomputes them from the
+Every number in the figure comes from data(), which asks the planner.  check() recomputes them from the
 planner's own functions in zmoe.kernel.cut and stops the script on a difference.
 """
 
@@ -61,7 +62,7 @@ def same(what, got, want):
 
 
 def check(d):
-    """Every number the figure shows, recomputed without zmoe.plan; then every string drawn is compared."""
+    """Recompute every number the figure shows, without zmoe.plan, and then compare every string drawn."""
     U, nm = 32, 4  # a tile is 32 units and, in the 64-row build, 4 row blocks
     blocks = [-(-rows // 16) for rows in ROWS]
     m = zc.model(7168, 0, nm)
@@ -133,7 +134,9 @@ def bracket(c, x0, x1, y):
 
 
 def strip(c, d, x_of, y, scale, lo, hi, named):
-    """The cost line from lo to hi with its hairlines, marks and brackets; named: a tile part has its name inside."""
+    """Draw the cost line from lo to hi with its hairlines, marks and brackets.
+
+    named: a tile part has its name inside."""
     for lane in d["shares"]:
         for tile, c0, length in lane:
             a, b = max(c0, lo), min(c0 + length, hi)

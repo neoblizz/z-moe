@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Count wins, ties and losses in table_of_record.csv.
+"""This script counts the wins, ties and losses in table_of_record.csv.
 
     python3 results/summarize.py
 

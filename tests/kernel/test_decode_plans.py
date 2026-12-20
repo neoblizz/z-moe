@@ -1,7 +1,8 @@
-"""Decode: the compute kernel plans by itself from the top-k ids, with no sorter launch and no plan launch.
+"""Tests of decode, where the compute kernel plans by itself from the top-k ids, with no sorter launch and no
+plan launch.
 
-The route plan applies when every active expert is one tile (M <= BM) and there is a lane per route (M K <= 256);
-the token plan applies up to M = 256.  Every case runs the direct launch against the fp64 reference and compares
+The route plan applies when every active expert is one tile (M <= BM) and there is a lane per route (M K <= 256).
+The token plan applies up to M = 256.  Every case runs the direct launch against the fp64 reference and compares
 it bit for bit with the sorter path on the same op where both plans cut the units alike (always at tile height
 16), for every g of the suite.  An expert with more than BM rows raises the status word, and finish() repeats the
 call through the sorter.

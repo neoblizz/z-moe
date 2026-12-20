@@ -1,22 +1,23 @@
-"""The sorter Z-MoE plans with above 256 tokens: FlyDSL's moe_sorting_flydsl with one barrier added.
+"""This module provides FlyDSL's moe_sorting_flydsl with one barrier added, which is the sorter that Z-MoE plans with
+above 256 tokens.
 
-What this module does.  It reads the source of FlyDSL's own sorter (kernels/moe/moe_sorting_kernel.py of the FlyDSL
-checkout) at run time, inserts one statement, a barrier, renames the kernel, writes the result to a private temporary
-directory and imports it from there as a module of its own.  No FlyDSL source is copied into this repository apart
-from the two anchor lines below, and FlyDSL's file is not modified.  The anchor text must match exactly once.  When it
-does not (FlyDSL changed its sorter), the module warns and falls back to FlyDSL's sorter as it is, and `fixed` says
-False.
+The module reads the source of FlyDSL's own sorter (kernels/moe/moe_sorting_kernel.py of the FlyDSL checkout) at run
+time, inserts one statement (a barrier), renames the kernel, writes the result to a private temporary directory and
+imports it from there as a module of its own.  No FlyDSL source is copied into this repository apart from the two
+anchor lines below, and FlyDSL's file is not modified.  The anchor text must match exactly once.  When it does not
+(FlyDSL changed its sorter), the module warns and falls back to FlyDSL's sorter as it is, and `fixed` is False.
 
-Why.  The sorter's P23 kernel (prefix sum of the expert counts, then the scatter of the rows of expert `block id`)
-keeps the prefix sum in LDS, cumsum[0 .. E].  Every lane reads cumsum[my_expert] and cumsum[my_expert + 1] (the range
-of its expert's rows) and then, with no barrier in between, every lane stores its local expert index to cumsum[lane]
-for the next step.  The lane that owns slot my_expert (or my_expert + 1) is in one of the workgroup's four
-wavefronts; a wavefront that is behind it reads the overwritten slot and scatters its rows from a wrong start.  On an
-idle GPU the four wavefronts of a workgroup run in step, so the read always wins: 0 wrong plans in every run we made
-there.  When another process's wavefronts share the compute unit they do not.  Measured on the first system with the
-sorter alone next to the baseline in a second process: 10 to 45 % of the calls leave rows in another expert's tile,
-missing or twice, with the expert mesh and the counts right in every one of them.  A Z-MoE call planned that way
-returns a wrong y with status 0 (docs/03-the-kernel.md).
+The barrier is needed in the sorter's P23 kernel (prefix sum of the expert counts, then the scatter of the rows of
+expert `block id`), which keeps the prefix sum in LDS, cumsum[0 .. E].  Every lane reads cumsum[my_expert] and
+cumsum[my_expert + 1] (the range of its expert's rows) and then, with no barrier in between, every lane stores its
+local expert index to cumsum[lane] for the next step.  The lane that owns slot my_expert (or my_expert + 1) is in one
+of the workgroup's four wavefronts, and a wavefront that is behind it reads the overwritten slot and scatters its rows
+from a wrong start.  On an idle GPU the four wavefronts of a workgroup run in step, so the read always wins.  We saw 0
+wrong plans in every run we made there.  When another process's wavefronts share the compute unit, the four wavefronts
+do not run in step.  In a measurement on the first system, with the sorter alone next to the baseline in a second
+process, 10 to 45 % of the calls left rows in another expert's tile, missing or twice, with the expert mesh and the
+counts right in every one of them.  A Z-MoE call planned that way returns a wrong y with status 0
+(docs/03-the-kernel.md).
 
 The fix is one s_barrier behind the two reads.  It cannot change the sorter's output (the same instructions and one
 more synchronization point), so the plan and y are bit-equal on an idle GPU.  The patched source is imported from a
@@ -44,10 +45,10 @@ fixed = None  # True: the patched copy is in use; False: the anchor was not foun
 
 
 def _private_dir():
-    """A directory only this user can write: <tmp>/zmoe-sorter-<uid>, mode 0700, owned by this user and not a symlink;
-    anything else there (made by someone else, or group / world writable and not fixable) is not used: a fresh
-    mkdtemp directory is.  (A module imported from a predictable path that others can write could be replaced by
-    another user of the machine.)"""
+    """A directory only this user can write.  It is <tmp>/zmoe-sorter-<uid> with mode 0700, owned by this user and not
+    a symlink.  Anything else there (made by someone else, or group / world writable and not fixable) is not used, and
+    a fresh mkdtemp directory is used instead.  (A module imported from a predictable path that others can write could
+    be replaced by another user of the machine.)"""
     d = os.path.join(tempfile.gettempdir(), f"zmoe-sorter-{os.getuid()}")
     try:
         os.mkdir(d, 0o700)
@@ -67,7 +68,8 @@ def _private_dir():
 
 
 def module():
-    """The sorter module to plan with: the patched copy, or (anchor not found) FlyDSL's module as it is."""
+    """The sorter module to plan with.  It is the patched copy or, when the anchor is not found,
+    FlyDSL's module as it is."""
     global _MOD, fixed
     if _MOD is not None:
         return _MOD

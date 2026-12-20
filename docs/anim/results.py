@@ -1,4 +1,5 @@
-"""results.png: every standard point as Z-MoE's time over the baseline's, on both systems.
+"""This script draws results.png, which shows every standard point as Z-MoE's time over the baseline's,
+on both systems.
 
     PYTHONPATH=. python3 docs/anim/results.py [--review DIR]
 
@@ -40,8 +41,8 @@ BAND = 0.01  # the least margin of a tie
 
 
 def load():
-    """The standard points in synchronized mode: groups in the table's order, rows by tokens, and cells.
-    The key showcase is 4,096 tokens with balanced routing: the fourth row of the group balanced."""
+    """The standard points in synchronized mode (groups in the table's order, rows by tokens) and cells.
+    The key showcase is 4,096 tokens with balanced routing, the fourth row of the group balanced."""
     rows = [r for r in csv.DictReader(open(os.path.join(RESULTS, "table_of_record.csv"), newline=""))
             if r["mode"] == "sync" and r["standard_point"] == "1"]
     points, cells = [], {}
@@ -62,7 +63,8 @@ def load():
 
 
 def line_cells(d, point, system, fast=True):
-    """One system's line of a point as (role, cell): the fast variant where it is another build, then the default."""
+    """One system's line of a point as (role, cell), with the fast variant first where it is another build
+    and then the default."""
     out = [(role, d["cells"][point, system, variant]) for variant, role in (("fast", "partial"), ("default", "work"))]
     return out if fast and out[0][1]["tokens"] >= SAME_BUILD_BELOW else out[1:]
 
@@ -73,7 +75,7 @@ def counts(d, system, variant):
 
 
 def check(d):
-    """Every number of the frame against the table; a difference stops the script."""
+    """Check every number of the frame against the table and stop on a difference."""
     def same(what, got, want):
         if got != want:
             sys.exit(f"FAIL {what}: the frame has {got!r}, the table gives {want!r}")
@@ -142,7 +144,7 @@ _masks = {}
 
 
 def stamp(c, x, y, shape, role, size=DOT):
-    """A mark of the chart, anti-aliased: dot or diamond, centered on x, y."""
+    """An anti-aliased mark of the chart, dot or diamond, centered on x, y."""
     key = (shape, size)
     if key not in _masks:
         k, n = 8, px(size) + 4
@@ -173,8 +175,11 @@ class Checked(Canvas):
 
 
 def chart(c, d, ys, top, bottom, band=BAND, groups=GROUPS):
-    """The rows and the axis: group names, token counts, the band of a tie, the rule at 1.00, the ticks.
-    band: half the band's width as a ratio; groups: the groups whose rows are named."""
+    """Draw the rows and the axis with the group names, the token counts, the band of a tie, the rule at
+    1.00 and the ticks.
+
+    band: half the band's width as a ratio.
+    groups: the groups whose rows are named."""
     if band:
         c.rect(rx(1 - band), top - 4, rx(1 + band) - rx(1 - band), bottom - top + 10, "hairline")
     c.vrule(rx(1.0), top - 4, bottom - top + 10, "ink 2")
@@ -197,9 +202,9 @@ def chart(c, d, ys, top, bottom, band=BAND, groups=GROUPS):
 
 
 def cell_marks(c, d, point, system, y, fast=True, letters_y=None):
-    """One system's marks of one point: the default, and the fast variant joined to it where it is another build.
-    A ratio that is not counted has no mark: the letters n.c. stand at the right end of the line, where the
-    axis ends, in the ink of secondary labels, with their middle on letters_y (default: on the line)."""
+    """One system's marks of one point, with the fast variant joined to the default where it is another build.
+    A ratio that is not counted has no mark.  Instead the letters n.c. stand at the right end of the line, where
+    the axis ends, in the ink of secondary labels, with their middle on letters_y (by default on the line)."""
     shape = "dot" if system == "A" else "diamond"
     cells = line_cells(d, point, system, fast)
     drawn = [(rx(cell["ratio"]), "neutral" if cell["class"] == "tie" else role)

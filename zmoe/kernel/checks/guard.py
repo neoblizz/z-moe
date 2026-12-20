@@ -1,61 +1,64 @@
-"""Guard: no build is launched before the two static checks have read its final ISA.
+"""This module installs the guard, which keeps a build from being launched before the two static checks have read
+its final ISA.
 
     from zmoe.kernel.checks import guard
     guard.install()          # no argument, idempotent; needs FlyDSL, because it imports zmoe.kernel.zmoe
 
-install() wraps the three compile entry points of zmoe.kernel.zmoe: compile_zmoe, compile_plan_tail and
+install() wraps the three compile entry points of zmoe.kernel.zmoe, which are compile_zmoe, compile_plan_tail and
 compile_lock_sort.  A caller finds an entry point in the module it is written in, so install() puts the same guarded
 function into zmoe.kernel.zmoe and into every module of its PARTS that holds the name (compute.py and plan_kernels.py,
-where the three are defined and where compile_plan_tail asks for compile_lock_sort).  A build starts at compile_zmoe:
-ZMoe asks it first, before any plan kernel.  The first time
-compile_zmoe is asked for a configuration, the guard compiles the kernels of that build WITHOUT launching them
-(compile_only: the compute kernel and the plan kernels) and has FlyDSL write their final ISA into a private temporary
-directory.  It reads every listing with the miscompile detector (halfcopy.py), one function at a time, and with the
-static LDS check (ldschk.py; rule R2 only on the compute kernel of an MXFP4 build).  A build with a finding is
-FLAGGED: all three entry points raise RuntimeError for its configuration, at this request and at every later one, so
-nothing can launch it.  The listings of a flagged build stay on disk and the error names their directory.
+where the three are defined and where compile_plan_tail asks for compile_lock_sort).  A build starts at compile_zmoe,
+because ZMoe asks it first, before any plan kernel.  The first time compile_zmoe is asked for a configuration, the
+guard compiles the kernels of that build WITHOUT launching them (with compile_only, which compiles the compute kernel
+and the plan kernels) and has FlyDSL write their final ISA into a private temporary directory.  It reads every listing
+with the miscompile detector (halfcopy.py), one function at a time, and with the static LDS check (ldschk.py,
+applying rule R2 only to the compute kernel of an MXFP4 build).  A build with a finding is FLAGGED.  All three entry
+points then raise RuntimeError for its configuration, at this request and at every later one, so nothing can launch
+it.  The listings of a flagged build stay on disk and the error names their directory.
 
-ZMOE_SKIP_CHECKS=1 in the environment switches the guard off: every request passes through unchecked.
+ZMOE_SKIP_CHECKS=1 in the environment switches the guard off, and every request then passes through unchecked.
 
-Why it is on by default.  An LLVM register-allocator defect (llvm/llvm-project#225054; compiler_patches/README.md)
-made two builds of this kernel fault, and an LDS read that an asynchronous load overtook gave results a few ulp off
-with status 0 next to a second process on the GPU.  Both show in the final ISA.  A build that either check flags can
-fault or return wrong numbers on a GPU that other people use, so it must not start.
+The guard is on by default because of two failures whose causes both show in the final ISA.  An LLVM
+register-allocator defect (llvm/llvm-project#225054, see compiler_patches/README.md) made two builds of this kernel
+fault, and an LDS read that an asynchronous load overtook gave results a few ulp off with status 0 next to a second
+process on the GPU.  A build that either check flags can fault or return wrong numbers on a GPU that other people use,
+so it must not start.
 
-What it costs.  One more compile per build and process.  FlyDSL keeps a launched build in its disk cache, but the
-check compile never comes from there (limit 1), so every process reads every build it uses.  Measured on one MI355X
-of system B on day 9, with the builds already in the disk cache: the first call of a small layer (H 256, I 256,
-16-row build) took 6.5 s with bf16 weights and 11.6 s with MXFP4 weights, against 1.2 s and 1.6 s with
-ZMOE_SKIP_CHECKS=1.  At DeepSeek-V3's shape the check of one of the seven default builds took 7 to 49 s
-and that of a build of fast=True 13 to 58 s.  A layer with fast=True makes one build more than it launches where
-its weights need no channel exponents: the build that holds the channel tables.  The guard reads that one too, so
-the first call above the fast line waited for two checks (135 s at 4,096 tokens of DeepSeek-V3's shape, 53 to
-62 s without fast, 4.7 s with ZMOE_SKIP_CHECKS=1).  `seconds` in a verdict is what the check of that build took.
+The guard costs one more compile per build and process.  FlyDSL keeps a launched build in its disk cache, but the
+check compile never comes from there (limit 1 below), so every process reads every build it uses.  The times below
+were measured on one MI355X of system B on day 9, with the builds already in the disk cache.  The first call of a
+small layer (H 256, I 256, 16-row build) took 6.5 s with bf16 weights and 11.6 s with MXFP4 weights.  With
+ZMOE_SKIP_CHECKS=1 it took 1.2 s and 1.6 s.  At DeepSeek-V3's shape the check of one of the seven default builds took
+7 to 49 s and that of a build of fast=True 13 to 58 s.  Where its weights need no channel exponents, a layer with
+fast=True makes one build more than it launches, namely the build that holds the channel tables.  The guard reads that
+one too, so the first call above the fast line waited for two checks.  At 4,096 tokens of DeepSeek-V3's shape that
+call took 135 s.  Without fast it took 53 to 62 s, and with ZMOE_SKIP_CHECKS=1 it took 4.7 s.  `seconds` in a verdict
+is what the check of that build took.
 
-Known limits.
+The guard has two known limits.
   1. The guard judges listings, and a kernel that comes out of FlyDSL's disk cache writes none.  A build whose check
      compile wrote no listing of the compute kernel gets the verdict "cached" and is launched unchecked.  At the
      FlyDSL commit this repository pins, the switch that writes the listing also keeps the compile out of the disk
-     cache, so the check compile is always a fresh one: on the device, with the disk cache full, no build got that
-     verdict.  With another FlyDSL, give a run that must check everything a fresh FLYDSL_RUNTIME_CACHE_DIR and
-     look for "cached" in `verdicts`.
-  2. FlyDSL writes the listing by generating the code a second time from the same module: the guard reads that
+     cache, so the check compile is always a fresh one.  On the device, with the disk cache full, no build got
+     that verdict.  With another FlyDSL, give a run that must check everything a fresh FLYDSL_RUNTIME_CACHE_DIR
+     and look for "cached" in `verdicts`.
+  2. FlyDSL writes the listing by generating the code a second time from the same module, so the guard reads that
      listing, not the binary that is loaded.
 
-What else to know.  FlyDSL prints one line per listing it writes; the guard keeps those lines off stdout and passes
-on whatever else the compile printed.  A listing can hold more than one function (the lock sorter and the plan tail
-of a 64-row build of fast=True share one).  The detector by itself stops at the end of the first function, so the
-guard hands it every function as a listing of its own; `functions` in a verdict counts them.  FlyDSL's run-only
-mode (FLYDSL_RUNTIME_RUN_ONLY=1) cannot write a listing: set ZMOE_SKIP_CHECKS=1 there.
+FlyDSL prints one line per listing it writes, and the guard keeps those lines off stdout and passes on whatever else
+the compile printed.  A listing can hold more than one function (the lock sorter and the plan tail of a 64-row build
+of fast=True share one).  The detector by itself stops at the end of the first function, so the guard hands it every
+function as a listing of its own, and `functions` in a verdict counts them.  FlyDSL's run-only mode
+(FLYDSL_RUNTIME_RUN_ONLY=1) cannot write a listing, so set ZMOE_SKIP_CHECKS=1 there.
 
 Three kinds of kernel are not read.  The kernels the sorter launches are FlyDSL's own (sorter.py adds one barrier to
 one of them), and compile_only does not compile them.  A plan kernel that is compiled on its own, for a configuration
 that compile_zmoe was never asked for, starts no check.  A kernel made with the debug arguments of the entry points
 is not the one that compile_only compiles.
 
-`verdicts` maps repr(configuration) to a dict: verdict ("clean", "FLAGGED" or "cached"), listings (files read),
-functions (functions the detector read in them), findings (one line of text each), dir (where the listings of a
-flagged build are) and seconds.  With ZMOE_CHECKS_LOG=FILE every verdict is also appended to FILE."""
+`verdicts` maps repr(configuration) to a dict with the keys verdict ("clean", "FLAGGED" or "cached"), listings (files
+read), functions (functions the detector read in them), findings (one line of text each), dir (where the listings of
+a flagged build are) and seconds.  With ZMOE_CHECKS_LOG=FILE every verdict is also appended to FILE."""
 import atexit
 import contextlib
 import glob
@@ -82,22 +85,22 @@ _root = [None]  # the private directory of the listings, made at the first check
 
 
 def skipped():
-    """ZMOE_SKIP_CHECKS is set to 1 (or true, yes, on): the guard passes every request through."""
+    """ZMOE_SKIP_CHECKS is 1 (or true, yes, on), so the guard passes every request through."""
     return os.environ.get("ZMOE_SKIP_CHECKS", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def kernels_in(path):
     """One final ISA listing -> (it holds the compute kernel, the number of functions in it).  The compute kernel's
-    label is `zmoe`; the labels of the plan kernels start with `zmoe_plan`, and a sorter kernel has neither."""
+    label is `zmoe`, the labels of the plan kernels start with `zmoe_plan`, and a sorter kernel has neither."""
     txt = open(path).read()
     compute = bool(re.search(r"^zmoe", txt, re.M)) and not re.search(r"^zmoe_plan", txt, re.M)
     return compute, max(1, len(FUNC_END.findall(txt)))
 
 
 def functions_of(path):
-    """One final ISA listing -> its functions as listings of their own: [path] for a listing of one function, else a
-    file per function next to it.  The lines of the other functions are left empty there, so a line number in a
-    finding is a line of the listing."""
+    """One final ISA listing -> its functions as listings of their own.  The result is [path] for a listing of one
+    function, and otherwise a file per function next to it.  The lines of the other functions are left empty there,
+    so a line number in a finding is a line of the listing."""
     lines = open(path).read().split("\n")
     ends = [i for i, line in enumerate(lines) if FUNC_END.match(line)]
     if len(ends) < 2:
@@ -133,7 +136,7 @@ def _echo(text):
 
 
 def _tidy(root):
-    """At exit: remove the directory of the listings when nothing is left in it (a flagged build's listings stay)."""
+    """At exit, remove the directory of the listings when nothing is left in it (a flagged build's listings stay)."""
     try:
         os.rmdir(root)
     except OSError:
@@ -212,9 +215,9 @@ def _holders(mod):
 
 
 def wrap(mod):
-    """install() for a given kernel module: replace its compile entry points by guarded ones.  A name is replaced in
-    the module and in every module of its PARTS that holds it, and the modules that hold one function get one guarded
-    function.  Idempotent."""
+    """This is install() for a given kernel module.  It replaces the module's compile entry points by guarded ones.
+    A name is replaced in the module and in every module of its PARTS that holds it, and the modules that hold one
+    function get one guarded function.  The call is idempotent."""
     made = {}
     for m, name in _holders(mod):
         fn = getattr(m, name)
@@ -226,7 +229,8 @@ def wrap(mod):
 
 
 def install():
-    """Guard every build of zmoe.kernel.zmoe from now on (module docstring).  Idempotent; needs FlyDSL."""
+    """Guard every build of zmoe.kernel.zmoe from now on (see the module docstring).
+    The call is idempotent and needs FlyDSL."""
     from zmoe.kernel import zmoe as kernel
 
     wrap(kernel)

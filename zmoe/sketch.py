@@ -1,13 +1,13 @@
-"""The algorithm of Z-MoE in plain torch, executed slowly.
+"""This module is a slow implementation of the algorithm of Z-MoE in plain torch.
 
     y_t = sum_e g_te * W2_e (silu(Wg_e x_t) * (Wu_e x_t))
 
 moe_ffn_sketch() computes this sum the way the kernel schedules it, in the order docs/02-the-idea.md and
 docs/03-the-kernel.md tell it:
 
-  1. Sort the routes into tiles: a tile is one expert and a block of its token rows.
+  1. Sort the routes into tiles.  A tile is one expert and a block of its token rows.
   2. Cut the work line, the 64-neuron units of all tiles, into one range per rank of the grid (zmoe.plan).
-  3. Every rank computes its pieces.  For the neurons of a piece: the gate and up products, the activation,
+  3. Every rank computes, for the neurons of each of its pieces, the gate and up products, the activation,
      h rounded to bf16, then the down product in fp32 into a slab, the partial output that only this piece
      writes.
   4. The reducers sum the slabs into y.  For every token they add its routes in slot order, each scaled by its
@@ -20,10 +20,10 @@ This is a model of the schedule, and it is not the kernel.  The ranks run one af
 timed, and torch adds the terms of a dot product in its own order, so the bits of y can differ from the
 device's.  It runs on a laptop in seconds for a few hundred tokens of a small layer.
 
-One choice is deliberate.  The sketch computes the gate and up products in fp64, so that h rounds to bf16
-exactly as zmoe.reference rounds it.  The kernel accumulates them in fp32.  A neuron whose exact h lies within
-that rounding error of the midpoint between two bf16 values can then round to the other value and move a few
-elements of its token outside the tolerance; on the device 112 of the 350 rows of the correctness matrix
+The sketch deliberately computes the gate and up products in fp64, so that h rounds to bf16 exactly as
+zmoe.reference rounds it.  The kernel accumulates them in fp32.  A neuron whose exact h lies within that
+rounding error of the midpoint between two bf16 values can then round to the other value and move a few
+elements of its token outside the tolerance.  On the device 112 of the 350 rows of the correctness matrix
 contain such elements.  The down products and the sums of the reducers are fp32 here as on the device.
 
     >>> import torch
@@ -59,13 +59,13 @@ class Record:
 def moe_ffn_sketch(x, topk_ids, topk_weights, gate, up, down, g=None, **plan_kw):
     """Compute the layer for M tokens on a grid of g workgroups and return (y, Record).
 
-    The tensors, all on the CPU: x is [M, H] in bf16, topk_ids and topk_weights are [M, K], gate and up are
-    [E, I, H] and down is [E, H, I].  The grid g works as in zmoe.plan.plan: None is the kernel's own grid of
-    256 workgroups, of which the grid rule chooses how many work.  Keywords in plan_kw go to zmoe.plan.plan,
-    for example bm=64 or direct=False.  The result y is [M, H] in bf16.
+    All tensors are on the CPU.  x is [M, H] in bf16, topk_ids and topk_weights are [M, K], gate and up are
+    [E, I, H] and down is [E, H, I].  The grid g works as in zmoe.plan.plan, where None is the kernel's own
+    grid of 256 workgroups, of which the grid rule chooses how many work.  Keywords in plan_kw go to
+    zmoe.plan.plan, for example bm=64 or direct=False.  The result y is [M, H] in bf16.
 
     The K ids of a token must be distinct.  The kernel computes a call that breaks this a second time with the
-    weights of the duplicates added up; the sketch raises instead.  An id outside [0, E) is a route to no
+    weights of the duplicates added up, and the sketch raises instead.  An id outside [0, E) is a route to no
     expert, as in the kernel."""
     M, H = x.shape
     K, E, I = topk_ids.shape[1], gate.shape[0], gate.shape[1]  # noqa: E741

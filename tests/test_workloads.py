@@ -1,4 +1,5 @@
-"""The workload generators: what they promise about shapes, seeds and routing."""
+"""These tests check what the workload generators promise about shapes,
+seeds and routing."""
 
 import json
 

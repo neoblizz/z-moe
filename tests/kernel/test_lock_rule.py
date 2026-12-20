@@ -1,11 +1,11 @@
-"""Lock-step row pieces planned on the device (ZMoeConfig.lock_on, off by default; part of `fast`).
+"""Tests of lock-step row pieces planned on the device.  ZMoeConfig.lock_on is off by default and part of `fast`.
 
-  1. Host: the integer rule (zmoe/kernel/cut.py lock_table) gives pieces of whole 16-row blocks within one block of
-     each other, every unit once and the right writers of every tile; it equals the float planner of
+  1. On the host the integer rule (zmoe/kernel/cut.py lock_table) gives pieces of whole 16-row blocks within one
+     block of each other, every unit once and the right writers of every tile.  It equals the float planner of
      support/float_planner.py.
-  2. Device: the plan equals the host mirror word for word (support/lockchk.py), and y matches the reference.
+  2. On the device the plan equals the host mirror word for word (support/lockchk.py), and y matches the reference.
   3. With the rule off the plan is the default one.
-  4. The plan kernels with wavefronts delayed behind their barriers give the same plan; the control
+  4. The plan kernels with wavefronts delayed behind their barriers give the same plan.  The control
      test_skew_finds_a_missing_barrier shows that the same delay catches a build without one barrier.
 
     python -m pytest tests/kernel/test_lock_rule.py

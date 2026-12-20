@@ -1,7 +1,8 @@
-"""Where a call runs: the FlyDSL kernel on an MI355X, or the plain-torch reference.
+"""This module determines whether a call runs on the FlyDSL kernel on an MI355X or on the
+plain-torch reference.
 
 Nothing in this module imports FlyDSL until `kernel_op` builds an op, so `import zmoe` and the
-reference work on a machine that has torch and nothing else.
+reference work on a machine that has only torch.
 """
 
 from __future__ import annotations
@@ -19,13 +20,14 @@ FLYDSL_FILES = (("common", "act.py"), ("moe", "moe_sorting_kernel.py"))  # what 
 
 
 def kernel_available(device: torch.device | str | int | None = None) -> tuple[bool, str]:
-    """Can the kernel run on `device` (default: the current GPU)? Returns (True, "") or (False, why not).
+    """Return whether the kernel can run on `device` (the current GPU by default), as (True, "")
+    or (False, why not).
 
     The kernel needs three things: a GPU of architecture gfx950 under a ROCm build of torch, the
     `flydsl` package, and FlyDSL's `kernels` package. The last one is part of a FlyDSL source
-    checkout and not of its wheel: put the root of the checkout on PYTHONPATH. The MI350X reports
-    gfx950 as well; correctness tests ran there, the timings of record are from the MI355X.
-    docs/05-using-it.md lists the versions.
+    checkout, and the wheel does not contain it, so put the root of the checkout on PYTHONPATH.
+    The MI350X reports gfx950 as well. Correctness tests ran there, and the timings of record
+    are from the MI355X. docs/05-using-it.md lists the versions.
     """
     if not torch.cuda.is_available():
         return False, "torch sees no GPU (torch.cuda.is_available() is False)"
@@ -40,7 +42,7 @@ def kernel_available(device: torch.device | str | int | None = None) -> tuple[bo
 
 @functools.cache
 def _probe(index: int) -> tuple[bool, str]:
-    """The answer for one GPU. Specs are looked up, nothing is imported."""
+    """The answer for one GPU. Specs are looked up without any import."""
     arch = getattr(torch.cuda.get_device_properties(index), "gcnArchName", "").split(":")[0]
     if arch != ARCH:
         found = arch or "not an AMD GPU under ROCm"
@@ -74,12 +76,13 @@ def kernel_op(
     Give either `weights` = (gate, up, down) in bf16 or `packed` = (w1, s1, w2, s2) in MXFP4. The
     op compiles a kernel when a call first needs it and keeps it.
 
-    The guard goes in first (`zmoe.kernel.checks.guard`). It reads the final instruction listing
-    of every build before the build is launched and raises RuntimeError when the miscompile
-    detector (LLVM issue llvm/llvm-project#225054) or the static LDS check flags it. That costs
-    one more compile per build and process: 6 s and 11 s for the 16-row builds of a small layer
-    with bf16 and with MXFP4 weights, 48 to 58 s for the 128-row MXFP4 build of DeepSeek-V3's
-    shape (measured on system B on day 9). ZMOE_SKIP_CHECKS=1 in the environment switches it off.
+    The guard (`zmoe.kernel.checks.guard`) is installed first. It reads the final instruction
+    listing of every build before the build is launched and raises RuntimeError when the
+    miscompile detector (LLVM issue llvm/llvm-project#225054) or the static LDS check flags it.
+    That costs one more compile per build and process. The extra compile took 6 s and 11 s for
+    the 16-row builds of a small layer with bf16 and with MXFP4 weights. For the 128-row MXFP4
+    build of DeepSeek-V3's shape it took 48 to 58 s. These times were measured on system B on
+    day 9. ZMOE_SKIP_CHECKS=1 in the environment switches the guard off.
     """
     from zmoe.kernel.checks import guard
 
