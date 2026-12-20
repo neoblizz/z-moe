@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zmoe"
+version = "0.1.0"
+description = "Z-MoE: a work-centric Mixture-of-Experts feed-forward kernel for AMD Instinct MI355X, with a torch module and a CPU reference"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "THIRD-PARTY-NOTICES.md"]
+dependencies = ["torch", "numpy"]
+
+[project.urls]
+Repository = "https://github.com/neoblizz/z-moe"
+Documentation = "https://github.com/neoblizz/z-moe/tree/main/docs"
+
+[project.optional-dependencies]
+test = ["pytest"]
+figures = ["pillow>=10"]
+
+[tool.setuptools.packages.find]
+include = ["zmoe*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# `pytest` runs the tests of the torch layer. The kernel's own suite, tests/kernel, is run by naming it:
+# it takes about 45 minutes of test time on the device with a warm compile cache (tests/kernel/README.md).
+norecursedirs = [".*", "build", "dist", "*.egg", "venv", "kernel"]
