@@ -193,13 +193,13 @@ bound that made it look right and the measurement that stopped it. We list five 
 | [`zmoe/reference.py`](zmoe/reference.py), [`mxfp4.py`](zmoe/mxfp4.py) | the fp64 reference with its tolerance; the MXFP4 codec in plain torch | [6](docs/06-experiments.md) |
 | [`zmoe/plan.py`](zmoe/plan.py) | the planner on the host: tiles, units, the cut, pieces, reducers | [2](docs/02-the-idea.md) |
 | [`zmoe/sketch.py`](zmoe/sketch.py) | the algorithm in plain torch | [3](docs/03-the-kernel.md) |
-| [`zmoe/kernel/`](zmoe/kernel/) | the FlyDSL kernel, and the checks that read every build before its first launch | [3](docs/03-the-kernel.md) |
-| [`examples/`](examples/) | four examples that print what they check | |
+| [`zmoe/kernel/`](zmoe/kernel/) | the FlyDSL kernel (`config.py`, `compute.py`, `plan_kernels.py`, `zmoe.py`, `op.py`, `cut.py`) and the checks that read every build before its first launch | [3](docs/03-the-kernel.md) |
+| [`examples/`](examples/) | four example scripts | |
 | [`benchmarks/`](benchmarks/) | the checks and experiments as plain scripts | [9](docs/09-reproduce.md) |
 | [`results/`](results/) | the data behind every table and figure | [6](docs/06-experiments.md) |
 | [`docs/`](docs/README.md) | nine chapters and a glossary; `docs/anim/` draws every figure | |
 | [`tests/`](tests/) | tests that run on a laptop; `tests/kernel/` needs the device | [9](docs/09-reproduce.md) |
-| [`compiler_patches/`](compiler_patches/) | a fix for an LLVM register-allocator defect we met on the way | [8](docs/08-lessons-learned.md) |
+| [`compiler_patches/`](compiler_patches/) | a patch for an LLVM register-allocator defect | [8](docs/08-lessons-learned.md) |
 
 ## Reproducing the Results
 

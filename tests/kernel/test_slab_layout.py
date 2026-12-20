@@ -71,7 +71,7 @@ def test_config():
 
 # ------------------------------------------------------------------------------------------------ the address algebra
 def _store_bytes(H, nm, n, cbr, paired, half=False):
-    """Host mirror of the D epilogue (kernel/zmoe.py: blk_lane, blk_piece, the paired stores): every store of one slab
+    """Host mirror of the D epilogue (kernel/compute.py: blk_lane, blk_piece, the paired stores): every store of one slab
     -> [(bytes of its 64 lanes' first byte, [(row, piece, unit) of each lane])].  A piece = 64 B of a row (fp32: a
     16-column block; pair-packed: a pair of them); cbr = pieces per row record (0: the row-major slab)."""
     srow = H * (2 if half else 4)

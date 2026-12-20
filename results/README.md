@@ -24,7 +24,7 @@ and the scripts that draw them are in [`docs/anim/`](../docs/anim).
 | `balance.csv` | busy time per compute unit at 4 points: spread over the device, max over mean, shares of work, flag wait and reduction | measured | B | 6 to 7 | in-kernel stamps, 40 launches | chapter 6 |
 | `real_weights.csv` | 72 experts in 16 layers of the public DeepSeek-V3 checkpoint: the spread of the output-channel norms inside groups of 8 adjacent channels, and inside the kernel's q15 slots | norms measured; spreads computed | no GPU | 7 | channel norms of the down projection | chapters 5 and 7 |
 | `history.csv` | the kernel states by day and the counts against the baseline, each with its method, system and baseline configuration | measured | first, A, B | 2 to 8 | stated per row; the rows cannot be compared with one another | chapter 8 |
-| `dead_ends.csv` | 22 dead ends, two of them about the measurement itself: the idea, what we expected, the result, the cause, whether we built it, its configuration flag | stated per row | not recorded per row | 2 to 8 | a ratio there is the new time over the old | chapter 7 |
+| `dead_ends.csv` | 22 dead ends, two of them about the measurement itself: the idea, what we expected, the result, the cause, whether we built it, and its configuration switch where the published kernel still has one | stated per row | not recorded per row | 2 to 8 | a ratio there is the new time over the old | chapter 7 |
 | `correctness.csv` | the correctness matrix, the rows at the rule's own grid, the test suite, the output hashes, the error against the reference | measured | first, A, B | 2 to 8 | stated per row | chapters 6 and 9 |
 
 ## Conventions

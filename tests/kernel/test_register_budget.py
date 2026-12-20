@@ -49,7 +49,7 @@ def pair(request):
     shape, wd, bm = request.param
     W = inputs.make_weights(shape, wd, seed=1)
     # zreg is named on both sides: the default build has it ON at MXFP4 tile height 64 with
-    # paired slab stores (kernel/zmoe.py ZMoeConfig.ZR), so "the default" is no longer the zreg-off build at every height.
+    # paired slab stores (kernel/config.py ZMoeConfig.ZR), so "the default" is no longer the zreg-off build at every height.
     return make_op(W, bm, zreg=False), make_op(W, bm, zreg=True), W
 
 

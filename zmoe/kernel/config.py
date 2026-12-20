@@ -299,7 +299,7 @@ class ZMoeConfig:
     # schedule of zmoe-final.
     shadow: tuple | None = None
     # The layout of the slab.  False / (): the row-major slab of zmoe-final.  True is the measured layout, which has
-    # the two features "sl32" and "pr" below (the property SBF names them).  Any other value is refused.  y is
+    # the two features "sl32" and "pr" below (the property SBF names them).  Every falsy value means False, and any other value is refused.  y is
     # bit-identical with both layouts: the reducers read the same values and sum them in the same fixed order.
     # What it rests on (measured, thread traces of 4,096 balanced tokens): a slab store of the row-major slab is 16
     # pieces of 64 B, H x 4 = 28,672 B apart, each HALF of a 128 B line: 382 ticks of issue stall per store.  A store
@@ -423,7 +423,7 @@ class ZMoeConfig:
     # DEFAULT since zmoe-r13 (M 1 decode 0.957-0.959 of the build without it on systems A and B, nothing elsewhere,
     # the same output bits): None = "gate1" where the configuration can take it (a build with the gated chain: MXFP4
     # at tile heights 16 and 32), else False.  nla=False (TAG_VALUES; () is the same): the build without it, the ISA
-    # of the default before it.  Any other value is refused.
+    # of the default before it.  Every falsy value means False, and any other value is refused.
     nla: bool | tuple | str | None = None
     # The one-unit sweep of the gated chain of nla="gate1" (the gate / up pass of a call of one-unit pieces: M 1
     # decode) is bound by its instructions, not by the bytes (165 per K step on the listing, 75 scalar and 17 register

@@ -18,7 +18,7 @@ A call gets one of three cuts (docs/02-the-idea.md walks through them):
                (zmoe.kernel.cut.cut_table with the production cost model).
 
 This module needs no GPU and no FlyDSL.  zmoe.kernel.cut is integer arithmetic that the kernel shares with the
-host, and the closed forms below are those of zmoe/kernel/zmoe.py; tests/test_plan_on_device.py compares
+host, and the closed forms below are those of the kernel (zmoe/kernel/zmoe.py, config.py and op.py); tests/test_plan_on_device.py compares
 the two on the device.  It plans the default build without an expert mask.  The fast variant cuts some calls
 of 16-row and 64-row tiles another way (docs/03-the-kernel.md), which is not planned here.
 

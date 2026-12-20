@@ -52,7 +52,7 @@ rows of its share of the 64 B output lines into y in fp32, a token's routes in s
 weight.  In sorter-plan calls a piece also publishes the column groups it has stored, and the reducers sum those
 before the piece ends (ZMoeConfig.frontier).  Waiting happens only here, at the end of a workgroup.
 
-What the design assumes about the device (docs/03-the-kernel.md has the section of that name):
+What the design assumes about the device (docs/03-the-kernel.md, section "Assumptions about the Device"):
   (a) Launch ids go to the XCDs round-robin (launch id -> XCD is id % XCDS), and an XCD starts its launch ids in
       order.  R consecutive launch ids then put at most CUS / XCDS reducers on an XCD, so every worker has started
       before the reducers of its XCD can fill it: work never waits, only reducers wait, and a single launch cannot

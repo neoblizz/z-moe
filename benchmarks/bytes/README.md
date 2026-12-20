@@ -83,5 +83,5 @@ here without a GPU, on a made-up input in the format of `parse.py` and `need.py`
 the second one has a row per point when `--held` gives the times.
 
 One line of `drv.py` also changed on day 10, when we cut the kernel source down. It records the same two values
-of a build as before, which it now reads from two properties of the configuration, and we have not run
-the driver again since then.
+of a build as before, which it now reads from two properties of the configuration. We ran the driver once
+after this change, at 64-token decode on system A and without counters, and it ended without an error.

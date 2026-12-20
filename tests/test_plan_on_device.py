@@ -1,6 +1,6 @@
 """Device tier: zmoe/plan.py against the kernel's own host functions.
 
-zmoe/plan.py repeats a few closed forms of zmoe/kernel/zmoe.py so that it runs without FlyDSL.  The first
+zmoe/plan.py repeats a few closed forms of the kernel (zmoe/kernel/zmoe.py, config.py and op.py) so that it runs without FlyDSL.  The first
 test imports the kernel modules and checks on 10,000 random calls that the two agree.  It compares the tile
 height, the choice between the direct plan and the sorter plan, and the real row blocks of every tile with and
 without the even layout.  It then compares the grid rule, the rank of every launch id, the pieces of every

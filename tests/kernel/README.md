@@ -1,7 +1,7 @@
 # Kernel Tests
 
 This directory contains the tests that the kernel was developed with, except the tests of experiments whose
-switches are no longer in the kernel. There are 4,098 tests in 39 files. They launch the kernel, so they need an AMD
+switches are no longer in the kernel. There are 4,104 tests in 39 files. They launch the kernel, so they need an AMD
 Instinct MI355X and FlyDSL, as docs/05-using-it.md describes. The tests of the torch layer, which run on any
 machine, are one directory up.
 
@@ -73,7 +73,7 @@ pytest registers the two options when `tests/kernel` or a file in it is named on
 | `test_early_regressions.py` | global expert ids under a mask; two streams of one process; `finish()` relaunches or raises | 22 | `gpu` |
 | `test_expert_mask.py` | direct plans under an expert mask; the seam constant of the grid rule | 254 | `gpu` |
 | `test_fast.py` | the `fast` preset: what it sets per build, its results, where the op uses it | 30 | `gpu` |
-| `test_half_precision_slab.py` | half-size partial outputs (`slab_q15`, part of `fast`) | 338 | `gpu` |
+| `test_half_precision_slab.py` | half-size partial outputs (`slab_q15`, part of `fast`) | 342 | `gpu` |
 | `test_hot_even.py` | the rows of a hot expert laid evenly over its tiles (on by default) | 73 | `gpu` |
 | `test_lds_races.py` | the barriers `sr_sync` and `ring_sync` under delayed wavefronts; 4 controls | 9 | `gpu`, `controls` on some |
 | `test_lds_waits.py` | the static LDS check on the seven default builds; `lds_sync` under delayed wavefronts; 3 controls | 13 | `gpu`, `controls` on some |
@@ -85,7 +85,7 @@ pytest registers the two options when `tests/kernel` or a file in it is named on
 | `test_one_unit_sweep.py` | the one-unit sweep of one-token decode (`g1x`, on by default) | 103 | `gpu` |
 | `test_op.py` | `ZMoeOp`: the tile-height rule, the deferred check, a caller's allocator, module hygiene | 47 | `gpu` |
 | `test_pass_cut.py` | the pass-aligned cut (`pass_cut`, part of `fast`) | 19 | `gpu` |
-| `test_plan_one.py` | the one-launch plan (on by default) against the sorter and the plan tail, buffer for buffer | 57 | `gpu` |
+| `test_plan_one.py` | the one-launch plan (on by default) against the sorter and the plan tail, buffer for buffer | 59 | `gpu` |
 | `test_plan_one_lock.py` | the one-launch plan with the lock rule inside | 79 | `gpu` |
 | `test_plan_wait_and_tag_values.py` | the flag wait of the plan; features combined; `TAG_VALUES` rebuilds the first tagged kernel byte for byte | 18 | `gpu` |
 | `test_poison_and_ties.py` | no launch reads an unwritten buffer; rounding ties on the TP8 shard; one session per GPU | 41 | `gpu` |
@@ -170,8 +170,11 @@ in the lists of other tests. The tests that remain were part of the run of day 9
 benchmarks/README.md describes how we checked that the kernel still compiles to the same instructions. The
 exception is `test_down_chain.py`, whose tests of the chain for pieces of up to 8 units now run the chain for
 pieces of up to 4, so that 65 of them are new in this form. On day 10 we ran a sample of 966 tests from every
-file on system B, with `test_down_chain.py` whole. In this sample 957 tests passed, 9 were skipped and 0 failed.
-In the same job the tests of the torch layer, which are one directory up, read 178 passed and 2 skipped.
+file on system B. In this sample 957 tests passed, 9 were skipped and 0 failed. In a second job on the same day we
+ran `test_down_chain.py` whole with `ZMOE_ISA_GUARD=1`, where all 135 tests passed, and the six tests that we added
+after the cleanup, which also passed. These six tests check the recompute of a fast build with fp32 partial outputs
+and calls above the limits of the one-launch plan. In both jobs the tests of the torch layer, which are one
+directory up, read 178 passed and 2 skipped.
 
 ## Tests Not Included
 

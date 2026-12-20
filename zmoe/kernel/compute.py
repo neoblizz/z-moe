@@ -391,7 +391,7 @@ def compile_zmoe(cfg: ZMoeConfig):
     def make_sweep(kind, n, nme, umask=False, nlg=False):
         """umask: a pass of this sweep may be wider than what is left of its piece (the masked remainder pass of the
         8 / 4 / 2 / 1 chains): its surplus fragments are masked per K step, so it keeps the general K step (cfg.shadow "u2")."""
-        XB, NFC = cfg.XB, cfg.NFC  # Every sweep uses the LDS layout of the build.
+        XB, NFC = cfg.XB, cfg.NFC  # The LDS layout of the build.  The deep one-unit sweep of cfg.nla changes the ring below.
         GK = kind == "g"
         # kind "dp" (MXFP4): the D sweep of a piece of exactly ONE unit (64 neurons = half of a 128-wide K step) of a
         # tile with ONE real row (decode, M = 1).  A plain D step would upconvert and multiply the masked half of
